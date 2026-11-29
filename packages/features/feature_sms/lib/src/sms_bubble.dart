@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:core_family/core_family.dart';
 import 'package:core_ui/core_ui.dart';
 import 'package:flutter/gestures.dart';
@@ -7,9 +5,9 @@ import 'package:flutter/material.dart';
 
 import 'sms_format.dart';
 
-/// iOS 메시지 스타일의 받은 문자 말풍선, iMessage 모양 링크·번호 미리보기 줄, 위험·주의 경고 띠 (기획서 5.2, 7.3).
-/// 정상 문자는 말풍선만 표시하고, 링크·번호가 있는 문자는 57dp 이상 미리보기 줄을 붙이며,
-/// 위험·주의 문자는 그 아래 알림 카드로 쉬운 설명과 [사기 신고·도움]을 붙입니다.
+/// 받은 문자 말풍선 (Figma 1단계): 링크는 분홍 바탕으로 눈에 띄게, 링크·번호는 57dp 이상 미리보기 줄로 붙입니다.
+/// 위험·주의 문자는 그 아래 "왜 위험할까요?" 카드, [이 문자 지우기], 링크는 열지 않을게요, [사기 신고·도움]을 붙입니다
+/// (기획서 5.2, 7.3).
 class SmsBubble extends StatefulWidget {
   final SmsMessage message;
   final DateTime? now;
@@ -17,6 +15,8 @@ class SmsBubble extends StatefulWidget {
   final ValueChanged<String> onTapLink;
   final ValueChanged<String>? onTapPhone;
   final VoidCallback? onCallGuardian;
+  final VoidCallback? onDelete;
+  final VoidCallback? onKeepLinkClosed;
 
   const SmsBubble({
     super.key,
@@ -26,6 +26,8 @@ class SmsBubble extends StatefulWidget {
     required this.onTapLink,
     this.onTapPhone,
     this.onCallGuardian,
+    this.onDelete,
+    this.onKeepLinkClosed,
   });
 
   @override
@@ -77,22 +79,19 @@ class _SmsBubbleState extends State<SmsBubble> {
 
   @override
   Widget build(BuildContext context) {
-    final highContrast = context.fb.cardBorder != null;
-    final palette = SmsPalette.of(highContrast: highContrast);
+    final c = context.fb;
 
     _disposeRecognizers();
-    const baseStyle = TextStyle(
-      fontSize: 15,
-      height: 1.2,
-      letterSpacing: 0.6,
-      fontWeight: FontWeight.w400,
-    );
-    final normalStyle = baseStyle.copyWith(color: palette.ink);
-    final linkStyle = baseStyle.copyWith(
-      color: palette.blue,
+    const baseStyle = TextStyle(fontSize: 16, height: 1.5, fontWeight: FontWeight.w500);
+    final normalStyle = baseStyle.copyWith(color: c.ink);
+    final phoneStyle = baseStyle.copyWith(
+      color: c.blue,
+      fontWeight: FontWeight.w700,
       decoration: TextDecoration.underline,
-      decorationColor: palette.blue,
+      decorationColor: c.blue,
     );
+    // Figma: 문자 속 링크는 분홍 바탕에 밑줄로 보여 줍니다.
+    final linkStyle = phoneStyle.copyWith(backgroundColor: c.redSoft);
 
     final spans = <InlineSpan>[];
     final previewLinks = <String>[];
@@ -119,7 +118,7 @@ class _SmsBubbleState extends State<SmsBubble> {
         spans.add(
           TextSpan(
             text: seg.text,
-            style: linkStyle,
+            style: phoneStyle,
             recognizer: tap,
             semanticsLabel: '${seg.text} 번호로 통화',
           ),
@@ -132,39 +131,24 @@ class _SmsBubbleState extends State<SmsBubble> {
       }
     }
 
-    final screenWidth = MediaQuery.sizeOf(context).width;
-
     return LayoutBuilder(
       builder: (context, constraints) {
-        final maxAvailable = constraints.hasBoundedWidth
-            ? math.max(0.0, constraints.maxWidth - _ReceivedBubblePainter.tailWidth)
-            : screenWidth * 0.72;
-        final bubbleBodyMaxWidth = math.min(math.min(263.0, screenWidth * 0.72), maxAvailable);
-        final bubbleMaxWidth = bubbleBodyMaxWidth + _ReceivedBubblePainter.tailWidth;
-
-        final bubble = Align(
-          alignment: Alignment.centerLeft,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: bubbleMaxWidth),
-            child: CustomPaint(
-              painter: _ReceivedBubblePainter(
-                fillColor: palette.receivedBubble,
-                borderColor: palette.bubbleBorder,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  _ReceivedBubblePainter.tailWidth + 13,
-                  9,
-                  13,
-                  9 + _ReceivedBubblePainter.tailDip,
-                ),
-                child: Text.rich(
-                  TextSpan(children: spans),
-                  key: ValueKey('sms-bubble-text-${widget.message.id}'),
-                  softWrap: true,
-                ),
-              ),
+        final bubble = Container(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          decoration: BoxDecoration(
+            color: c.line,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(4),
+              topRight: Radius.circular(16),
+              bottomLeft: Radius.circular(16),
+              bottomRight: Radius.circular(16),
             ),
+            border: c.cardBorder != null ? Border.all(color: c.cardBorder!, width: 1.5) : null,
+          ),
+          child: Text.rich(
+            TextSpan(children: spans),
+            key: ValueKey('sms-bubble-text-${widget.message.id}'),
+            softWrap: true,
           ),
         );
 
@@ -179,53 +163,34 @@ class _SmsBubbleState extends State<SmsBubble> {
           children: [
             bubble,
             for (final url in previewLinks) ...[
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: _ReceivedBubblePainter.tailWidth),
-                  child: SizedBox(
-                    width: bubbleBodyMaxWidth,
-                    child: _SmsActionPreviewRow(
-                      key: ValueKey('sms-link-preview-$url'),
-                      icon: Icons.link_rounded,
-                      title: extractSmsLinkHost(url),
-                      subtitle: '링크',
-                      semanticLabel: '문자 속 인터넷 주소 $url',
-                      palette: palette,
-                      onTap: () => widget.onTapLink(url),
-                    ),
-                  ),
-                ),
+              const SizedBox(height: 8),
+              _SmsActionPreviewRow(
+                key: ValueKey('sms-link-preview-$url'),
+                icon: Icons.link_rounded,
+                title: extractSmsLinkHost(url),
+                subtitle: '링크',
+                semanticLabel: '문자 속 인터넷 주소 $url',
+                onTap: () => widget.onTapLink(url),
               ),
             ],
             for (final phone in previewPhones) ...[
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: _ReceivedBubblePainter.tailWidth),
-                  child: SizedBox(
-                    width: bubbleBodyMaxWidth,
-                    child: _SmsActionPreviewRow(
-                      key: ValueKey('sms-phone-preview-$phone'),
-                      icon: Icons.phone_outlined,
-                      title: phone,
-                      subtitle: '전화 걸기',
-                      semanticLabel: '$phone 번호로 통화',
-                      palette: palette,
-                      onTap: () => widget.onTapPhone!(phone),
-                    ),
-                  ),
-                ),
+              const SizedBox(height: 8),
+              _SmsActionPreviewRow(
+                key: ValueKey('sms-phone-preview-$phone'),
+                icon: Icons.phone_outlined,
+                title: phone,
+                subtitle: '전화 걸기',
+                semanticLabel: '$phone 번호로 통화',
+                onTap: () => widget.onTapPhone!(phone),
               ),
             ],
             if (showWarning) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 12),
               _SmsWarningCard(
                 message: widget.message,
-                palette: palette,
                 onCallGuardian: widget.onCallGuardian,
+                onDelete: widget.onDelete,
+                onKeepLinkClosed: previewLinks.isEmpty ? null : widget.onKeepLinkClosed,
               ),
             ],
           ],
@@ -240,7 +205,6 @@ class _SmsActionPreviewRow extends StatelessWidget {
   final String title;
   final String subtitle;
   final String semanticLabel;
-  final SmsPalette palette;
   final VoidCallback onTap;
 
   const _SmsActionPreviewRow({
@@ -249,55 +213,34 @@ class _SmsActionPreviewRow extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.semanticLabel,
-    required this.palette,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final borderColor = palette.highContrast
-        ? const Color(0xFF1B1F24)
-        : const Color(0x18000000);
+    final c = context.fb;
     return Semantics(
       button: true,
       label: semanticLabel,
       onTap: onTap,
       excludeSemantics: true,
       child: Material(
-        color: palette.previewCard,
+        color: c.card,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(
-            color: borderColor,
-            width: palette.highContrast ? 1.5 : 1,
-          ),
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: c.cardBorder ?? c.line, width: c.cardBorder != null ? 1.5 : 1),
         ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          splashFactory: NoSplash.splashFactory,
-          splashColor: Colors.transparent,
-          highlightColor: const Color(0x14000000),
+          borderRadius: BorderRadius.circular(12),
           onTap: onTap,
           child: ConstrainedBox(
             // 58dp ensures the rounded physical height stays >= 57dp at 2.625x density.
             constraints: const BoxConstraints(minHeight: 58),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Row(
                 children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      border: palette.highContrast
-                          ? Border.all(color: const Color(0xFF1B1F24), width: 1)
-                          : null,
-                    ),
-                    child: Icon(icon, size: 20, color: palette.blue),
-                  ),
+                  Icon(icon, size: 20, color: c.blue),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -309,29 +252,18 @@ class _SmsActionPreviewRow extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                            height: 1.25,
-                            color: palette.ink,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: c.blue,
+                            decoration: TextDecoration.underline,
+                            decorationColor: c.blue,
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12.2,
-                            fontWeight: FontWeight.w500,
-                            height: 1.2,
-                            color: palette.ink2,
-                          ),
-                        ),
+                        Text(subtitle, style: FbText.small(c)),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  Icon(Icons.chevron_right_rounded, size: 18, color: palette.ink2),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: c.muted),
                 ],
               ),
             ),
@@ -342,136 +274,75 @@ class _SmsActionPreviewRow extends StatelessWidget {
   }
 }
 
-class _ReceivedBubblePainter extends CustomPainter {
-  static const double tailWidth = 6.0;
-  static const double tailDip = 1.5;
+const _circled = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'];
 
-  final Color fillColor;
-  final Color? borderColor;
-
-  const _ReceivedBubblePainter({required this.fillColor, this.borderColor});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    if (w <= tailWidth || h <= tailDip) return;
-
-    const left = tailWidth;
-    final bottom = h - tailDip;
-    final r = math.min(20.0, math.min((w - left) / 2, bottom / 2));
-    final tailJoinX = math.min(left + 12.0, w - r);
-    final tailStartY = math.max(r, bottom - 11.0);
-
-    final path = Path()
-      ..moveTo(left + r, 0)
-      ..lineTo(w - r, 0)
-      ..arcToPoint(Offset(w, r), radius: Radius.circular(r))
-      ..lineTo(w, bottom - r)
-      ..arcToPoint(Offset(w - r, bottom), radius: Radius.circular(r))
-      ..lineTo(tailJoinX, bottom)
-      ..cubicTo(left + 5.0, bottom, 3.0, h, 0, h)
-      ..cubicTo(3.0, h - 1.0, left, bottom - 3.5, left, tailStartY)
-      ..lineTo(left, r)
-      ..arcToPoint(Offset(left + r, 0), radius: Radius.circular(r))
-      ..close();
-
-    final fillPaint = Paint()
-      ..color = fillColor
-      ..style = PaintingStyle.fill;
-    canvas.drawPath(path, fillPaint);
-
-    if (borderColor != null) {
-      final strokePaint = Paint()
-        ..color = borderColor!
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5;
-      canvas.drawPath(path, strokePaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ReceivedBubblePainter oldDelegate) =>
-      oldDelegate.fillColor != fillColor || oldDelegate.borderColor != borderColor;
-}
-
+/// Figma 1단계 "왜 위험할까요?": 번호 붙인 이유, [이 문자 지우기], 링크는 열지 않을게요, [사기 신고·도움].
 class _SmsWarningCard extends StatelessWidget {
   final SmsMessage message;
-  final SmsPalette palette;
   final VoidCallback? onCallGuardian;
+  final VoidCallback? onDelete;
+  final VoidCallback? onKeepLinkClosed;
 
-  const _SmsWarningCard({
-    required this.message,
-    required this.palette,
-    this.onCallGuardian,
-  });
+  const _SmsWarningCard({required this.message, this.onCallGuardian, this.onDelete, this.onKeepLinkClosed});
 
   @override
   Widget build(BuildContext context) {
-    // Figma S1-02: 말풍선 아래 "핑거벨 · 위험한 문자예요" 표시와 "왜 위험할까요?" 설명.
     final c = context.fb;
     final danger = message.isDanger;
-    final (bg, border, fg) = danger ? (c.redSoft, c.red, c.redStrong) : (c.warningSoft, c.warning, c.warningStrong);
-    final title = danger ? '사기 의심 문자' : '주의가 필요한 문자';
-
+    final fg = danger ? c.redStrong : c.warningStrong;
     return Semantics(
       container: true,
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.cardBorder ?? border, width: c.cardBorder != null ? 1.5 : 1),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FbCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ExcludeSemantics(child: Icon(Icons.verified_user_outlined, size: 15, color: fg)),
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text('핑거벨', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: fg)),
+                Row(
+                  children: [
+                    Semantics(label: danger ? '위험 경고' : '주의', child: Icon(Icons.warning_amber_rounded, size: 20, color: fg)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        danger ? '사기 의심 문자' : '주의가 필요한 문자',
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: fg),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Semantics(
-                  label: danger ? '위험 경고' : '주의',
-                  child: Icon(Icons.warning_amber_rounded, size: 20, color: fg),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: fg),
+                const SizedBox(height: 8),
+                Text('왜 위험할까요?', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: c.ink)),
+                const SizedBox(height: 8),
+                for (var i = 0; i < message.reasons.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '${_circled[i % _circled.length]} ${message.reasons[i]}',
+                      style: TextStyle(fontSize: 14.5, height: 1.5, color: c.ink2),
+                    ),
                   ),
-                ),
+                if (message.explanation.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    message.explanation,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.45, color: c.ink),
+                  ),
+                ],
               ],
             ),
-            if (message.explanation.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                message.explanation,
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.45, color: c.ink),
-              ),
-            ],
-            if (message.reasons.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text('왜 위험할까요?', style: TextStyle(fontSize: 13.6, fontWeight: FontWeight.w800, color: c.ink)),
-              const SizedBox(height: 4),
-              for (final reason in message.reasons)
-                BulletText(
-                  reason,
-                  style: TextStyle(fontSize: 13.4, height: 1.55, color: c.ink2),
-                ),
-            ],
-            const SizedBox(height: 12),
-            FraudHelpButton(onCallGuardian: onCallGuardian),
+          ),
+          const SizedBox(height: 12),
+          if (onDelete != null) ...[
+            FbButton('이 문자 지우기', variant: FbButtonVariant.red, onPressed: onDelete),
+            const SizedBox(height: 4),
           ],
-        ),
+          if (onKeepLinkClosed != null)
+            FbTextButton('링크는 열지 않을게요', color: c.blue, fontSize: 15.5, onPressed: onKeepLinkClosed),
+          const SizedBox(height: 4),
+          FraudHelpButton(onCallGuardian: onCallGuardian),
+        ],
       ),
     );
   }

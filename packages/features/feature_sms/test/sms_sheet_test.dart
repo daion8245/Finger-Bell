@@ -57,6 +57,13 @@ Future<void> settle(WidgetTester tester) async {
   }
 }
 
+/// 번호를 누르면 뜨는 "앱 내 인터넷 통화로 연결할까요?"에서 [통화하기]를 누릅니다 (Figma 2단계).
+Future<void> confirmCall(WidgetTester tester) async {
+  expect(find.text('앱 내 인터넷 통화로\n연결할까요?'), findsOneWidget);
+  await tester.tap(find.text('통화하기'));
+  await settle(tester);
+}
+
 Map<String, dynamic> cautionSmsJson({
   String id = 'sms-caution-1',
   String senderName = '택배안내',
@@ -149,10 +156,14 @@ void main() {
       ],
     );
 
-    expect(find.text('메시지'), findsOneWidget);
+    // Figma 1단계 "문자" 목록: 시연용 꼬리표, 검색, 위험 문자 알림 띠, 아이콘 + 글자 꼬리표.
+    expect(find.text('문자'), findsOneWidget);
+    expect(find.text('시연용 화면'), findsOneWidget);
+    expect(find.text('문자 검색'), findsOneWidget);
+    expect(find.text('위험한 문자가 도착했어요'), findsOneWidget);
     expect(find.textContaining('사기 문자를 자동으로 살펴봐요'), findsNothing);
-    expect(find.text('위험'), findsOneWidget);
-    expect(find.text('주의'), findsOneWidget);
+    expect(find.text('위험 문자 · 링크 포함'), findsOneWidget);
+    expect(find.text('주의가 필요한 문자'), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNWidgets(2));
     expect(find.byIcon(Icons.person_rounded), findsOneWidget);
     expect(find.text('어제'), findsOneWidget);
@@ -169,10 +180,18 @@ void main() {
     await settle(tester);
     expect(find.text('사기 의심 문자'), findsOneWidget);
 
+    expect(find.text('핑거벨 · 위험한 문자예요'), findsOneWidget);
+
     await tester.tap(find.byKey(const ValueKey('conversation-back-button')));
     await settle(tester);
-    expect(find.text('메시지'), findsOneWidget);
+    expect(find.text('문자'), findsOneWidget);
     expect(find.text('사기 의심 문자'), findsNothing);
+
+    // 검색하면 이름·번호·내용이 맞는 대화만 남습니다.
+    await tester.enterText(find.byType(TextField), '안심택배');
+    await settle(tester);
+    expect(find.byKey(const ValueKey('conv-02-0000-5880')), findsOneWidget);
+    expect(find.byKey(const ValueKey('conv-02-0000-1332')), findsNothing);
   });
 
   testWidgets('danger sms bubble displays iOS warning card, icon, easy explanation and reasons', (tester) async {
@@ -209,6 +228,10 @@ void main() {
     await settle(tester);
 
     expect(find.text('위험한 링크를 막았어요'), findsOneWidget);
+    // 차단한 주소와 이유는 [왜 위험한지 다시 보기]로 펼칩니다.
+    expect(find.text(fakeUrl), findsNothing);
+    await tester.tap(find.text('왜 위험한지 다시 보기'));
+    await settle(tester);
     expect(find.text(fakeUrl), findsOneWidget);
     expect(
       find.textContaining('기관이나 회사를 사칭해 링크를 누르게 하거나 전화를 유도하는 사기 의심 문자예요.'),
@@ -270,12 +293,12 @@ void main() {
 
     await tester.tap(phoneRow);
     await settle(tester);
+    await confirmCall(tester);
     expect(dialed, ['02-0000-1332']);
 
     await tester.tap(linkRow);
     await settle(tester);
     expect(find.text('위험한 링크를 막았어요'), findsOneWidget);
-    expect(find.text(fakeUrl), findsOneWidget);
   });
 
   testWidgets('phone number in bubble and preview row are disabled until callback is connected and header call dials sender', (tester) async {
@@ -303,14 +326,23 @@ void main() {
       ),
     );
     await settle(tester);
+    await confirmCall(tester);
     expect(dialed, ['02-0000-1332']);
 
     await tester.tap(find.byKey(const ValueKey('sms-phone-preview-02-0000-1332')));
     await settle(tester);
+    await confirmCall(tester);
     expect(dialed, ['02-0000-1332', '02-0000-1332']);
 
     await tester.tap(find.byKey(const ValueKey('conversation-call-button')));
     await settle(tester);
+    // [취소]하면 걸지 않습니다.
+    await tester.tap(find.text('취소'));
+    await settle(tester);
+    expect(dialed, ['02-0000-1332', '02-0000-1332']);
+    await tester.tap(find.byKey(const ValueKey('conversation-call-button')));
+    await settle(tester);
+    await confirmCall(tester);
     expect(dialed, ['02-0000-1332', '02-0000-1332', '02-0000-1332']);
   });
 

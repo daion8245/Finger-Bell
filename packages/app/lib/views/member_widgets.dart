@@ -12,7 +12,7 @@ import '../app_links.dart';
 import 'banking_sheets.dart';
 
 /// 본인 홈에 보이는 주의 모드 카드 (기획서 5.1: 상태와 남은 시간 표시, 본인은 끌 수 없음).
-/// Figma "주의 모드가 켜졌어요": 노란 카드, 24시간 표시, 남은 시간 막대.
+/// Figma "주의 모드가 켜졌어요": 왼쪽 남보라 띠의 노란 카드, 24시간 꼬리표, 남은 시간 막대.
 class CautionModeCard extends StatelessWidget {
   final Member member;
   final DateTime Function() now;
@@ -26,60 +26,152 @@ class CautionModeCard extends StatelessWidget {
     final c = context.fb;
     final until = member.cautionUntil;
     final left = until?.difference(now());
-    return FbCard(
+    return FbAccentCard(
       color: c.warningSoft,
-      borderColor: c.warning,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
               ExcludeSemantics(child: Icon(Icons.verified_user_outlined, size: 20, color: c.warningStrong)),
-              const SizedBox(width: 8),
-              Expanded(
+              const SizedBox(width: 6),
+              Flexible(
                 child: Semantics(
                   header: true,
                   child: Text(
                     '주의 모드가 켜졌어요',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.ink),
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.warningStrong),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
-              FbPill('24시간', background: c.warning, foreground: c.ink),
+              FbPill('24시간', background: c.warning.withValues(alpha: .28), foreground: c.warningStrong),
             ],
           ),
           if (until != null && left != null) ...[
             const SizedBox(height: 12),
+            FbRail(
+              fraction: left.inSeconds / _window.inSeconds,
+              semanticLabel: '주의 모드 남은 시간',
+            ),
+            const SizedBox(height: 12),
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text('남은 시간 ', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.warningStrong)),
+                Text('남은 시간 ', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.warningStrong)),
                 CountdownText(
                   until: until,
                   now: now,
                   format: formatHourMin,
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: c.warningStrong),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.warningStrong),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            FbRail(
-              fraction: left.inSeconds / _window.inSeconds,
-              color: c.warning,
-              semanticLabel: '주의 모드 남은 시간',
-            ),
           ],
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Text(
             '오늘은 송금·적금 해지·대출 전에 한 번 더 확인해요',
-            style: TextStyle(fontSize: 15.2, height: 1.5, fontWeight: FontWeight.w700, color: c.ink),
+            style: TextStyle(fontSize: 17, height: 1.45, fontWeight: FontWeight.w700, color: c.ink),
           ),
-          const SizedBox(height: 4),
-          Text(
-            '사기 의심 징후가 감지되어 24시간 동안 금융 행동을 보호해요.',
-            style: FbText.small(c).copyWith(color: c.ink2),
-          ),
+          const SizedBox(height: 8),
+          Text('괜찮다고 답해도 24시간은 유지돼요', style: FbText.small(c).copyWith(color: c.ink2)),
+        ],
+      ),
+    );
+  }
+}
+
+/// 노란 주의 모드 꼬리표 (Figma 은행 화면 위 "주의 모드 중 · 남은 23시간").
+class CautionModePill extends StatelessWidget {
+  final Member member;
+  final DateTime Function() now;
+
+  const CautionModePill({super.key, required this.member, required this.now});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final until = member.cautionUntil;
+    final style = TextStyle(fontSize: 14.4, fontWeight: FontWeight.w700, color: c.warningStrong);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: c.warningSoft,
+          borderRadius: BorderRadius.circular(12),
+          border: c.cardBorder != null ? Border.all(color: c.cardBorder!, width: 2) : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ExcludeSemantics(child: Icon(Icons.verified_user_outlined, size: 17, color: c.warningStrong)),
+            const SizedBox(width: 6),
+            Flexible(
+              child: until == null
+                  ? Text('주의 모드 중', style: style)
+                  : CountdownText(
+                      until: until,
+                      now: now,
+                      format: (d) => '주의 모드 중 · 남은 ${formatHourMin(d).split(' ').first}',
+                      style: style,
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 최근 거래 목록 카드 (Figma "최근 거래"): 이름·시각 왼쪽, 금액 오른쪽. 입금은 남보라 "+".
+class RecentTxList extends StatelessWidget {
+  final Member member;
+  final int count;
+
+  const RecentTxList({super.key, required this.member, this.count = 3});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final now = context.read<FamilyCubit>().now();
+    final hidden = context.select((ShellCubit s) => s.state.prefs.hideBalance);
+    final items = member.ledger.take(count).toList();
+    return FbCard(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (items.isEmpty) const EmptyText('아직 거래가 없어요'),
+          for (final t in items)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: FbText.rowTitle(c).copyWith(fontWeight: FontWeight.w700)),
+                        Text(formatWhen(t.at, now), style: FbText.small(c)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (t.isProtect)
+                    Text(t.tag ?? '보호', style: FbText.note(c).copyWith(color: t.isDanger ? c.redStrong : c.muted))
+                  else
+                    Text(
+                      hidden ? '••••••원' : '${t.amount > 0 ? '+' : '-'}${won(t.amount.abs())}',
+                      style: FbText.amount(c).copyWith(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: t.amount > 0 ? c.blue : c.ink,
+                      ),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -140,6 +232,7 @@ class _MemberHoldCardState extends State<MemberHoldCard> {
     void callGuardian() => AppLinks.openCall(context.read<ShellCubit>(), peer: 'guardian');
     final expires = r.expiresAt;
     final total = expires == null ? Duration.zero : expires.difference(r.createdAt);
+    final noun = holdNoun(r);
     return FbCard(
       color: reconfirm ? c.redSoft : null,
       borderColor: reconfirm ? c.red : null,
@@ -158,7 +251,7 @@ class _MemberHoldCardState extends State<MemberHoldCard> {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  reconfirm ? '핑거벨 · 위험 판정' : '핑거벨 · 거래 보호',
+                  reconfirm ? '핑거벨 · 위험 판정' : '핑거벨 · $noun 보호',
                   style: TextStyle(fontSize: 13.2, fontWeight: FontWeight.w700, color: reconfirm ? c.redStrong : c.blueStrong),
                 ),
               ),
@@ -168,7 +261,7 @@ class _MemberHoldCardState extends State<MemberHoldCard> {
           Semantics(
             header: true,
             child: Text(
-              reconfirm ? '본인 재확인 대기' : '거래 보류 중',
+              reconfirm ? '본인 재확인 대기' : '30분 동안 ${josa(noun, '을', '를')} 보류했어요',
               style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: -.5, color: c.ink),
             ),
           ),
@@ -180,19 +273,17 @@ class _MemberHoldCardState extends State<MemberHoldCard> {
               until: expires,
               now: widget.now,
               total: total > Duration.zero ? total : const Duration(minutes: 30),
-              caption: '보류 남은 시간',
+              caption: '$noun 보류 중',
             ),
             const SizedBox(height: 18),
+            Text(
+              '보호자에게 알렸어요.\n확인하면 바로 알려드려요',
+              style: TextStyle(fontSize: 16, height: 1.5, fontWeight: FontWeight.w700, color: c.ink),
+            ),
+            const SizedBox(height: 4),
           ] else
             const SizedBox(height: 10),
           Text(r.easyExplanation, style: TextStyle(fontSize: 14.4, height: 1.55, color: c.ink2)),
-          if (!reconfirm) ...[
-            const SizedBox(height: 6),
-            Text(
-              '보호자에게 알렸어요. 확인하면 바로 알려드려요.',
-              style: TextStyle(fontSize: 14.4, height: 1.55, fontWeight: FontWeight.w700, color: c.ink),
-            ),
-          ],
           const SizedBox(height: 16),
           if (reconfirm) ...[
             FbButtonRow(
@@ -203,8 +294,11 @@ class _MemberHoldCardState extends State<MemberHoldCard> {
             ),
             const SizedBox(height: 8),
             FbButton('보호자에게 전화', icon: FbIcons.phone, onPressed: _busy == null ? callGuardian : null),
-          ] else
-            FbButton('취소', busy: _busy == 'cancel', onPressed: _busy == null ? _cancel : null),
+          ] else ...[
+            FbButton('$noun 취소하기(되돌리기)', busy: _busy == 'cancel', onPressed: _busy == null ? _cancel : null),
+            const SizedBox(height: 8),
+            FbButton('보호자와 통화하기', variant: FbButtonVariant.white, onPressed: _busy == null ? callGuardian : null),
+          ],
           const SizedBox(height: 8),
           FraudHelpButton(onCallGuardian: _busy == null ? callGuardian : null),
         ],

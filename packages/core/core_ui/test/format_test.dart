@@ -69,4 +69,16 @@ void main() {
     final a = tester.getTopLeft(find.text('A'));
     expect(b.dy, lessThan(a.dy));
   });
+
+  test('josa picks the particle by final consonant', () {
+    expect(josa('어머니', '과', '와'), '어머니와');
+    expect(josa('아들', '과', '와'), '아들과');
+    expect(josa('적금 해지', '을', '를'), '적금 해지를');
+    expect(josa('송금', '을', '를'), '송금을');
+    expect(josa('ABC', '을', '를'), 'ABC를');
+  });
+
+  test('formatDate reads like Figma "2027년 4월 18일"', () {
+    expect(formatDate(DateTime(2027, 4, 18, 12)), '2027년 4월 18일');
+  });
 }

@@ -72,7 +72,7 @@ Widget? bannerFor(BuildContext context, ShellState shell, FamilyState family) {
     );
   }
 
-  if (m.isFrozen && shell.tab != AppTab.home && shell.tab != AppTab.safety && m.frozenUntil != null) {
+  if (m.isFrozen && !{AppTab.home, AppTab.safety, AppTab.settings}.contains(shell.tab) && m.frozenUntil != null) {
     return FbBanner(
       title: '출금 동결 중',
       titleColor: c.redStrong,

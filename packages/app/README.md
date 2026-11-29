@@ -7,8 +7,8 @@
 | flavor | 설치 이름 | 패키지 이름 | 시작 파일 | 화면과 역할 |
 | :--- | :--- | :--- | :--- | :--- |
 | `fingerbell` | `핑거벨` | `kr.fingersnap.fingerbell` | `lib/main.dart` | 가상 은행(송금·결제·조회·적금 해지·대출), 보호자 모드, SOS 동결, 쉬운 화면·설정, 주의 모드 상태 |
-| `sms` | `핑거벨 문자` | `kr.fingersnap.fingerbell.sms` | `lib/main_sms.dart` | `SmsApp` (`feature_sms`: iOS 메시지 앱 모양을 흉내 낸 모조 앱 — 최신순 대화 목록 `메시지`·말풍선·위험·주의 알림 띠·링크 차단·본문/상단 전화 클릭 시 전화 앱 연결) |
-| `call` | `핑거벨 전화` | `kr.fingersnap.fingerbell.call` | `lib/main_call.dart` | `CallApp` (`feature_call`: iOS 전화 앱 모양을 흉내 낸 모조 앱 — 최근 기록·연락처·키패드 홈, 어두운 발신/수신/통화 중 화면·WebRTC·실시간 경고·시연 상대 화면) |
+| `sms` | `핑거벨 문자` | `kr.fingersnap.fingerbell.sms` | `lib/main_sms.dart` | `SmsApp` (`feature_sms`: Figma 1단계 모양의 시연용 문자 앱 — 최신순 대화 목록 `메시지`·말풍선·위험·주의 알림 띠·링크 차단·본문/상단 전화 클릭 시 전화 앱 연결) |
+| `call` | `핑거벨 전화` | `kr.fingersnap.fingerbell.call` | `lib/main_call.dart` | `CallApp` (`feature_call`: 통화·경고 화면은 Figma 2단계, 키패드·최근 기록·연락처는 iOS 전화 앱 모양 — 최근 기록·연락처·키패드 홈, 어두운 발신/수신/통화 중 화면·WebRTC·실시간 경고·시연 상대 화면) |
 
 `packages/app/pubspec.yaml`에는 세 앱 진입점이 함께 들어 있어 `feature_sms`와 `feature_call`이 포함되지만, 핑거벨 앱 코드(`main.dart`, `app.dart`, `shell/`, `views/`)는 두 기능 패키지를 쓰지 않고 `AppLinks`로만 문자·전화 앱을 엽니다.
 
@@ -21,7 +21,7 @@
 | `lib/app_links.dart` | `fingerbell://bank\|sms\|call` 링크 생성·인자 검증(`parseSmsLink`, `parseCallLink`) · 앱 열기 채널(`kr.fingersnap.fingerbell/apps`) 호출 |
 | `lib/companion_app.dart` | 문자·전화 앱 공용 셸(`CompanionApp`, `CompanionHeader`, `CompanionOfflineBanner`). 시작·resume 때 공유 설정 재로드 및 서버 상태 새로고침, `FingerBellApp.applyTextScale` 적용 |
 | `lib/ios/ios_chrome.dart` | 전화·문자 앱이 공통으로 쓰는 iOS 스타일 색 팔레트(`IosPalette`), 물결 없는 테마(`iosNoSplashTheme`), 오프라인 안내 막대(`IosOfflineNoticeBar`) |
-| `lib/sms/sms_app.dart` | `SmsApp` iOS 메시지 앱 모양 모조 문자 앱 (`SmsSheet(asScreen: true)`), 번호/상단 전화·보호자 통화 시 `AppLinks.openCall` 연결, 포그라운드 수신 안내 |
+| `lib/sms/sms_app.dart` | `SmsApp` Figma 1단계 모양 시연용 문자 앱 (`SmsSheet(asScreen: true)`), 번호/상단 전화·보호자 통화 시 `AppLinks.openCall` 연결, 포그라운드 수신 안내 |
 | `lib/call/call_app.dart` · `call_lookup.dart` | `CallApp` iOS 전화 앱 모양 모조 홈(`[최근 기록]`·`[연락처]`·`[키패드]`), 번호→상대 해석, 전체 화면 통화(`CallSheet`) · 시연 상대 화면(`CounterpartSheet`), 포그라운드 수신 전화 화면 열기 |
 | `lib/app.dart` | `FingerBellApp`: `FamilyCubit`·`ShellCubit` 제공, 고대비 테마, 글자 배율(어르신 17/16, 큰 글씨 1.12배) |
 | `lib/shell/` | 핑거벨 앱 레이아웃, 배너, 토스트, 흔들기 감지, 포그라운드 실시간 이벤트·수신 전화 안내, 시연 시나리오(`바로 시연해 보기`) |

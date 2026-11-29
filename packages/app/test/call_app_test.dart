@@ -164,7 +164,7 @@ void main() {
     await _settle(tester);
     expect(repo.calls, contains('startCall:guardian:senior:앱 안 통화'));
     expect(find.text('발신 중…'), findsOneWidget);
-    expect(find.text('종료'), findsOneWidget);
+    expect(find.text('통화 종료'), findsOneWidget);
   });
 
   testWidgets('CallApp keypad dials known number to outgoing screen and stays home on unknown number', (tester) async {
@@ -204,9 +204,9 @@ void main() {
     expect(find.byType(CallSheet), findsOneWidget);
     expect(find.text('보호자 김사랑'), findsOneWidget);
     expect(find.text('발신 중…'), findsOneWidget);
-    expect(find.text('종료'), findsOneWidget);
+    expect(find.text('통화 종료'), findsOneWidget);
 
-    await tester.tap(find.text('종료'));
+    await tester.tap(find.text('통화 종료'));
     await _settle(tester);
     expect(find.text('통화 종료'), findsOneWidget);
 
@@ -416,7 +416,7 @@ void main() {
     expect(repo.calls, contains('answerCall:${incoming.id}'));
     expect(find.text('00:00'), findsOneWidget);
 
-    await tester.tap(find.text('종료'));
+    await tester.tap(find.text('통화 종료'));
     await _settle(tester);
     expect(find.text('통화 종료'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
@@ -497,9 +497,9 @@ void main() {
     await _settle(tester);
     expect(tester.takeException(), isNull);
     expect(find.text('스피커'), findsOneWidget);
-    expect(find.text('소리 끔'), findsOneWidget);
-    expect(find.text('종료'), findsOneWidget);
-    expect(tester.getSize(find.text('종료')).height, greaterThan(0));
+    expect(find.text('음소거'), findsOneWidget);
+    expect(find.text('통화 종료'), findsOneWidget);
+    expect(tester.getSize(find.text('통화 종료')).height, greaterThan(0));
     expect(find.byType(CallSheet), findsOneWidget);
   });
 
@@ -519,7 +519,7 @@ void main() {
     expect(find.byType(CounterpartSheet), findsNothing);
     expect(find.text('어머니 김순자'), findsOneWidget);
 
-    await tester.tap(find.text('종료'));
+    await tester.tap(find.text('통화 종료'));
     await _settle(tester);
     await tester.pump(const Duration(seconds: 1));
     await _settle(tester);
@@ -539,7 +539,7 @@ void main() {
     expect(family.state.data.activeCall?.calleeId, 'senior');
     expect(family.state.data.activeCall?.peerPhone, '02-0000-1332');
 
-    await tester.tap(find.text('종료'));
+    await tester.tap(find.text('통화 종료'));
     await _settle(tester);
     await tester.pump(const Duration(seconds: 1));
     await _settle(tester);

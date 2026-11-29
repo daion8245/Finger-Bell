@@ -78,7 +78,7 @@ class CallUiColors {
     homeErrorRed: Color(0xFFD71913),
     homeErrorBg: Color(0xFFFDECEC),
     callGreen: sharedCallGreen,
-    callBg: Color(0xFF171717),
+    callBg: Color(0xFF23263A), // Figma 2단계 통화 화면 남색
     callSubText: Color(0x80FFFFFF),
     callNameText: Color(0xE6FFFFFF),
     callActionLabel: Color(0x99FFFFFF),

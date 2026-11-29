@@ -56,7 +56,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **앱 3개 · 연결 · 설정 공유** | `fingerbell`(**핑거벨**)·`sms`(**핑거벨 문자**)·`call`(**핑거벨 전화**) flavor를 한 명령으로 빌드·설치합니다. 같은 인증서로 서명하고 패키지 이름·설치 이름·런처 아이콘으로 구분합니다. `AppLinks`(`fingerbell://bank\|sms\|call`)로 화면을 열고, 서명 권한 `ContentProvider`(`SharedPrefsProvider`)로 역할과 5개 설정(큰 글씨·고대비·음성 안내·경고음·진동)을 공유합니다. | 구현됨 (`build.gradle.kts` · `MainActivity.kt` · `SharedPrefsProvider.kt` · `app_links.dart` · `CompanionApp`) |
 | **수신 범위** | 문자 알림과 걸려 오는 전화는 세 앱 중 하나가 화면에 떠 있을 때만 받습니다. 앱이 닫혀 있거나 화면이 꺼져 있으면 받지 못하고, 다시 열면 서버 상태로 따라잡습니다. | 구현됨 (`AppShell` · `SmsApp` · `CallApp` · `CompanionApp`) |
-| **문자 감지 (핑거벨 문자 앱)** | **핑거벨 문자** 앱(iOS 메시지 앱 모양을 흉내 낸 모조 앱)에서 시연 문자의 내용과 링크를 분석합니다(규칙 1차 → OpenRouter LLM 최종). 최신순 대화 목록과 받은 문자 말풍선으로 보여 주며, 위험·주의 문자면 말풍선 아래 알림 띠에 경고와 쉬운 설명·`[사기 신고·도움]`을 붙이고 주의 모드를 시작하며 링크를 차단합니다. 말풍선 속 번호나 대화 상단 전화 버튼을 누르면 **핑거벨 전화** 앱으로 연결합니다. | 구현됨 (`backend/app/domain/sms.py` · `backend/app/integrations.py` · `SmsApp` · `feature_sms`) |
+| **문자 감지 (핑거벨 문자 앱)** | **핑거벨 문자** 앱(Figma 1단계 모양의 시연용 문자 앱)에서 시연 문자의 내용과 링크를 분석합니다(규칙 1차 → OpenRouter LLM 최종). 최신순 대화 목록과 받은 문자 말풍선으로 보여 주며, 위험·주의 문자면 말풍선 아래 알림 띠에 경고와 쉬운 설명·`[사기 신고·도움]`을 붙이고 주의 모드를 시작하며 링크를 차단합니다. 말풍선 속 번호나 대화 상단 전화 버튼을 누르면 **핑거벨 전화** 앱으로 연결합니다. | 구현됨 (`backend/app/domain/sms.py` · `backend/app/integrations.py` · `SmsApp` · `feature_sms`) |
 | **통화 감지 (핑거벨 전화 앱)** | **핑거벨 전화** 앱의 인터넷 음성 통화(WebRTC) 음성을 글자로 바꿔 실시간으로 분석하고(규칙 1차 → OpenRouter LLM 최종), 사기 징후가 잡히면 통화 중에 큰 경고·진동·경고음·`[통화 끊기]`를 띄우고 보호자에게 알립니다. 시연 상대 화면의 대본 문장 보내기도 제공합니다. | 구현됨 (`backend/app/domain/call.py` · `backend/app/integrations.py` · `CallApp` · `feature_call`) |
 | **주의 모드** | 위험 문자나 위험 통화가 감지되면 24시간 유지됩니다. 본인은 끌 수 없고 보호자는 끝낼 수 있습니다. | 구현됨 (`backend/app/service.py` · `feature_guardian`) |
 | **확인 질문과 종합 판정** | 주의 모드 중 적금·예금 해지, 큰 금액 송금, 대출 한도 조회·신청을 시도하면 AI가 앞선 연락에 맞춘 질문을 하고, 규칙·점수 1차와 LLM 최종으로 낮음 / 주의 / 위험을 정합니다. | 구현됨 (`backend/app/domain/banking.py` · `backend/app/integrations.py` · `core_ui` · `feature_transfer`) |
@@ -113,8 +113,8 @@ flowchart LR
 | 앱 | 설치 이름 | 패키지 이름 | 시작 파일 | 아이콘 색 | 담는 것 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 핑거벨 | 핑거벨 | `kr.fingersnap.fingerbell` | `packages/app/lib/main.dart` | 파랑(`#3182F6`) + 흰 종 | 가상 은행(계좌·송금·결제·적금·대출), 확인 질문, 거래 보류, 보호자 모드, SOS 동결, 쉬운 화면·설정, 주의 모드 상태 |
-| 문자 | 핑거벨 문자 | `kr.fingersnap.fingerbell.sms` | `packages/app/lib/main_sms.dart` | 연파랑(`#E8F3FF`) + 파란 말풍선 | iOS 메시지 앱 모양을 흉내 낸 모조 앱(최신순 대화 목록 `메시지`, 받은 문자 말풍선, 위험·주의 알림 띠와 쉬운 설명, 링크 차단 화면, 본문·상단 전화 버튼 클릭 시 전화 앱 연결, `SmsApp` · `feature_sms`) |
-| 전화 | 핑거벨 전화 | `kr.fingersnap.fingerbell.call` | `packages/app/lib/main_call.dart` | 진파랑(`#063B9C`) + 흰 수화기 | iOS 전화 앱 모양을 흉내 낸 모조 앱(최근 기록·연락처·키패드 홈, 어두운 발신/수신/통화 중 화면·스피커·소리 끔·종료·경과 시간, WebRTC 음성 통화, 실시간 위험 경고, 시연 상대 화면, `CallApp` · `feature_call`) |
+| 문자 | 핑거벨 문자 | `kr.fingersnap.fingerbell.sms` | `packages/app/lib/main_sms.dart` | 연파랑(`#E8F3FF`) + 파란 말풍선 | Figma 1단계 모양의 시연용 문자 앱(최신순 대화 목록 `메시지`, 받은 문자 말풍선, 위험·주의 알림 띠와 쉬운 설명, 링크 차단 화면, 본문·상단 전화 버튼 클릭 시 전화 앱 연결, `SmsApp` · `feature_sms`) |
+| 전화 | 핑거벨 전화 | `kr.fingersnap.fingerbell.call` | `packages/app/lib/main_call.dart` | 진파랑(`#063B9C`) + 흰 수화기 | 통화·경고 화면은 Figma 2단계, 키패드·최근 기록·연락처는 iOS 전화 앱 모양인 시연용 앱(최근 기록·연락처·키패드 홈, 어두운 발신/수신/통화 중 화면·스피커·소리 끔·종료·경과 시간, WebRTC 음성 통화, 실시간 위험 경고, 시연 상대 화면, `CallApp` · `feature_call`) |
 
 ### 앱 사이 연결 · 설정 공유 · 수신 범위
 
@@ -210,7 +210,7 @@ packages/
     core_ui/                디자인 시스템 (Figma 토큰: 남보라·빨강·노랑, 고대비, 공용 위젯)
     core_errors/            공통 Failure
   features/
-    feature_sms/            iOS 메시지 앱 모양 문자 화면 재현 (최신순 대화 목록·말풍선·위험·주의 알림 띠·외부 링크 차단 화면·전화번호 발신 연결)
+    feature_sms/            Figma 1단계 문자 화면 (최신순 대화 목록·말풍선·위험·주의 알림 띠·외부 링크 차단 화면·전화번호 발신 연결)
     feature_call/           휴대폰 통화 화면 재현 (WebRTC 음성 통화·4초 조각 녹음·실시간 경고·시연 상대 화면) · 가족 인터넷 전화·문자 (sip_ua → Asterisk)
     feature_sos/            흔들기 감지 · SOS 버튼 · 동결 화면
     feature_transfer/       AI 안심 점검·주의 확인·거래 보류·재확인 대기를 거치는 송금 시트

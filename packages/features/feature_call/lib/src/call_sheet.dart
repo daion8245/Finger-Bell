@@ -54,7 +54,8 @@ class CallSheet extends StatefulWidget {
     required String calleeId,
     String? peerName,
     String? peerPhone,
-  })? onSwitchCall;
+  })?
+  onSwitchCall;
 
   const CallSheet({
     super.key,
@@ -98,6 +99,8 @@ class _CallSheetState extends State<CallSheet> {
   String? _rtcStatus;
   String? _recordingError;
   bool _warningAnnounced = false;
+  bool _warningDismissed = false;
+  bool _showEndedResult = false;
   String? _eventWarningExplanation;
   List<String> _eventWarningReasons = const [];
 
@@ -139,7 +142,9 @@ class _CallSheetState extends State<CallSheet> {
     if (id != null && !_serverEnded && !_family.isClosed) {
       _serverEnded = true;
       unawaited(
-        _family.endCall(id).catchError(
+        _family
+            .endCall(id)
+            .catchError(
               (_) => CallSession(
                 id: id,
                 callerId: widget.callerId,
@@ -224,9 +229,7 @@ class _CallSheetState extends State<CallSheet> {
     if (e.type == 'call_warning' && (e.callId == null || _callId == null || e.callId == _callId)) {
       final exp = (e.explanation?.isNotEmpty ?? false)
           ? e.explanation!
-          : (e.message.isNotEmpty
-                ? e.message
-                : '기관을 사칭하거나 적금 해지·안전계좌 이체를 요구하는 보이스피싱 의심 통화예요. 지금 바로 통화를 끊으세요.');
+          : (e.message.isNotEmpty ? e.message : '기관을 사칭하거나 적금 해지·안전계좌 이체를 요구하는 보이스피싱 의심 통화예요. 지금 바로 통화를 끊으세요.');
       setState(() {
         _eventWarningExplanation = exp;
         if (e.reasons.isNotEmpty) _eventWarningReasons = e.reasons;
@@ -335,6 +338,8 @@ class _CallSheetState extends State<CallSheet> {
 
   Future<void> _endCall(String? callId) async {
     final targetId = callId ?? _callId;
+    final warned =
+        _eventWarningExplanation != null || (_family.state.snapshot?.callOrNull(targetId)?.isDanger ?? false);
     await _recorder.stop();
     await _rtc.close();
     if (!mounted) return;
@@ -352,9 +357,10 @@ class _CallSheetState extends State<CallSheet> {
       setState(() {
         _busy = false;
         _localEnded = true;
+        _showEndedResult = warned;
       });
       shell.say('통화를 종료했어요', toast: false);
-      _scheduleEndedAutoClose();
+      if (!warned) _scheduleEndedAutoClose();
     } on ApiException {
       if (!mounted) return;
       setState(() {
@@ -443,7 +449,6 @@ class _CallSheetState extends State<CallSheet> {
         }
       },
       builder: (context, state) {
-        final highContrast = context.fb.cardBorder != null;
         final call = state.snapshot?.callOrNull(_callId);
 
         final status = _localEnded
@@ -451,7 +456,8 @@ class _CallSheetState extends State<CallSheet> {
             : (call?.status ?? (_starting ? CallStatus.ringing : CallStatus.ended));
         final effectiveCallerId = call?.callerId ?? widget.callerId;
         final effectiveCalleeId = call?.calleeId ?? widget.calleeId;
-        final isIncoming = status == CallStatus.ringing &&
+        final isIncoming =
+            status == CallStatus.ringing &&
             effectiveCalleeId == widget.localParticipantId &&
             effectiveCallerId != widget.localParticipantId;
 
@@ -495,8 +501,7 @@ class _CallSheetState extends State<CallSheet> {
             ((call?.isDanger ?? false) || _eventWarningExplanation != null);
         final warningExplanation = (call?.warningExplanation.isNotEmpty ?? false)
             ? call!.warningExplanation
-            : (_eventWarningExplanation ??
-                  '기관을 사칭하거나 적금 해지·안전계좌 이체를 요구하는 보이스피싱 의심 통화예요. 지금 바로 통화를 끊으세요.');
+            : (_eventWarningExplanation ?? '기관을 사칭하거나 적금 해지·안전계좌 이체를 요구하는 보이스피싱 의심 통화예요. 지금 바로 통화를 끊으세요.');
         final warningReasons = (call?.warningReasons.isNotEmpty ?? false) ? call!.warningReasons : _eventWarningReasons;
 
         final String statusText;
@@ -508,236 +513,210 @@ class _CallSheetState extends State<CallSheet> {
               statusText = isIncoming ? '휴대전화' : '발신 중…';
             case CallStatus.active:
               final answeredAt = call?.answeredAt;
-              statusText = answeredAt != null
-                  ? _formatCallDuration(_family.now().difference(answeredAt))
-                  : '연결 중…';
+              statusText = answeredAt != null ? _formatCallDuration(_family.now().difference(answeredAt)) : '연결 중…';
             case CallStatus.ended:
               statusText = '통화 종료';
           }
         }
 
-        final palette = CallUiColors.of(highContrast: highContrast);
-        final darkBg = palette.callBg;
-        final statusSubColor = palette.callSubText;
-        final nameColor = palette.callNameText;
-        final actionLabelColor = palette.callActionLabel;
-        final endedRedText = palette.callEndedText;
-        final actionBorderColor = palette.callActionBorder;
-
         final mediaPadding = MediaQuery.paddingOf(context);
-        final topPadding = (77.0 - mediaPadding.top).clamp(24.0, 77.0);
-        final bottomPadding = (47.0 - mediaPadding.bottom).clamp(24.0, 47.0);
-
-        final subStyle = TextStyle(
-          fontSize: 23,
-          fontWeight: FontWeight.w400,
-          height: 1.35,
-          letterSpacing: -0.23,
-          color: status == CallStatus.ended ? endedRedText : statusSubColor,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        );
         final displayName = peerName.isNotEmpty ? peerName : peerPhone;
         final subPhone = (peerName.isNotEmpty && peerPhone.isNotEmpty && peerPhone != peerName) ? peerPhone : '';
+        final analyzed = call?.analyzed ?? (effectiveCallerId == 'counterpart' || effectiveCalleeId == 'counterpart');
 
-        final topSection = Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 320),
-            child: Column(
-              children: [
-                Semantics(
-                  liveRegion: status != CallStatus.active,
-                  label: isIncoming && status == CallStatus.ringing && !_starting
-                      ? '전화가 걸려 왔어요, $statusText'
-                      : null,
-                  excludeSemantics: isIncoming && status == CallStatus.ringing && !_starting,
-                  child: Text(statusText, textAlign: TextAlign.center, style: subStyle),
-                ),
-                if (displayName.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    displayName,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 35,
-                      fontWeight: FontWeight.w500,
-                      height: 1.35,
-                      color: nameColor,
-                    ),
-                  ),
-                ],
-                if (subPhone.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    subPhone,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 23,
-                      fontWeight: FontWeight.w400,
-                      height: 1.35,
-                      letterSpacing: -0.23,
-                      color: statusSubColor,
-                    ),
-                  ),
-                ],
-                if (_rtcStatus != null && status != CallStatus.ended) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    _rtcStatus!,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                      color: _rtcStatus == rtcFailedText ? endedRedText : statusSubColor,
-                    ),
-                  ),
-                ],
-                if (_recordingError != null && status != CallStatus.ended) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: palette.callActionSurface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: actionBorderColor),
-                    ),
-                    child: Text(
-                      _recordingError!,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.white.withValues(alpha: 0.85),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
+        if (status == CallStatus.ended && _showEndedResult) {
+          return _CallEndedView(onConfirm: () => Navigator.of(context).maybePop());
+        }
 
-        final actionGradient = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [palette.callActionSurfaceTop, palette.callActionSurfaceBottom],
-        );
+        void callGuardian() {
+          final member = effectiveCallerId == 'counterpart' ? effectiveCalleeId : effectiveCallerId;
+          _switchToGuardianCall(callId: call?.id, memberId: member, guardian: state.snapshot?.guardian);
+        }
 
-        final speakerButton = _CircleCallAction(
-          icon: Icons.volume_up_rounded,
-          label: '스피커',
-          backgroundGradient: _speakerphone ? null : actionGradient,
-          backgroundColor: _speakerphone ? Colors.white : palette.callActionSurface,
-          foregroundColor: _speakerphone ? Colors.black : Colors.white,
-          labelColor: actionLabelColor,
-          circleSize: 78,
-          borderColor: actionBorderColor,
-          toggled: _speakerphone,
-          onPressed: _toggleSpeaker,
-        );
+        if (hasWarning && !_warningDismissed && status != CallStatus.ended) {
+          return _CallWarningView(
+            explanation: warningExplanation,
+            reasons: warningReasons,
+            hangupFocus: _hangupFocus,
+            busy: _busy,
+            topPadding: mediaPadding.top,
+            onHangup: () => _endCall(call?.id),
+            onContinue: () => setState(() => _warningDismissed = true),
+            onCallGuardian: callGuardian,
+          );
+        }
 
-        final muteButton = _CircleCallAction(
-          icon: Icons.mic_off_rounded,
-          label: '소리 끔',
-          backgroundGradient: _muted ? null : actionGradient,
-          backgroundColor: _muted ? Colors.white : palette.callActionSurface,
-          foregroundColor: _muted ? Colors.black : Colors.white,
-          labelColor: actionLabelColor,
-          circleSize: 78,
-          borderColor: actionBorderColor,
-          toggled: _muted,
-          onPressed: _toggleMute,
-        );
-
-        final endButton = _CircleCallAction(
-          icon: Icons.call_end_rounded,
-          label: '종료',
-          backgroundColor: palette.callEndRed,
-          foregroundColor: Colors.white,
-          labelColor: actionLabelColor,
-          circleSize: 78,
-          busy: _busy,
-          onPressed: _busy ? null : () => _endCall(call?.id),
-        );
-
-        final bottomSection = Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 354),
-            child: Padding(
-              padding: const EdgeInsets.only(top: 24),
-              child: Column(
+        const white70 = Color(0xB3FFFFFF);
+        final topSection = Column(
+          children: [
+            // Figma 2단계: 남보라 띠 "핑거벨이 통화를 확인하고 있어요" (가족 통화는 분석하지 않아 "앱 내 통화").
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              decoration: BoxDecoration(color: _callAccent, borderRadius: BorderRadius.circular(99)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (status == CallStatus.ringing && isIncoming && call != null)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _CircleCallAction(
-                            icon: Icons.call_end_rounded,
-                            label: '거절',
-                            backgroundColor: palette.callDeclineRed,
-                            foregroundColor: Colors.white,
-                            labelColor: actionLabelColor,
-                            circleSize: 78,
-                            busy: _busy,
-                            onPressed: _busy ? null : () => _endCall(call.id),
-                          ),
-                        ),
-                        const SizedBox(width: 24),
-                        Expanded(
-                          child: _CircleCallAction(
-                            icon: Icons.call_rounded,
-                            label: '받기',
-                            backgroundColor: palette.callGreen,
-                            foregroundColor: Colors.white,
-                            labelColor: actionLabelColor,
-                            circleSize: 78,
-                            busy: _busy,
-                            onPressed: _busy ? null : () => _answerCall(call.id),
-                          ),
-                        ),
-                      ],
-                    )
-                  else if (status != CallStatus.ended) ...[
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: speakerButton),
-                        const Expanded(child: SizedBox.shrink()),
-                        Expanded(child: muteButton),
-                      ],
+                  ExcludeSemantics(
+                    child: Icon(
+                      analyzed ? Icons.graphic_eq_rounded : Icons.call_rounded,
+                      size: 16,
+                      color: Colors.white,
                     ),
-                    const SizedBox(height: 14),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Expanded(child: SizedBox.shrink()),
-                        Expanded(child: endButton),
-                        const Expanded(child: SizedBox.shrink()),
-                      ],
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      analyzed ? '핑거벨이 통화를 확인하고 있어요' : '앱 내 통화',
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.white),
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
+            const SizedBox(height: 18),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: .12),
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: const Text(
+                '시연용 화면',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: white70),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (displayName.isNotEmpty)
+              Text(
+                displayName,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, height: 1.35, color: Colors.white),
+              ),
+            if (subPhone.isNotEmpty)
+              Text(
+                subPhone,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 15, color: white70),
+              ),
+            const SizedBox(height: 6),
+            Semantics(
+              liveRegion: status != CallStatus.active,
+              label: isIncoming && status == CallStatus.ringing && !_starting ? '전화가 걸려 왔어요, $statusText' : null,
+              excludeSemantics: isIncoming && status == CallStatus.ringing && !_starting,
+              child: Text(
+                statusText,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 38,
+                  fontWeight: FontWeight.w800,
+                  height: 1.3,
+                  color: Colors.white,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              '앱 내 인터넷 음성 통화',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13.5, color: white70),
+            ),
+            if (_rtcStatus != null && status != CallStatus.ended) ...[
+              const SizedBox(height: 10),
+              Text(
+                _rtcStatus!,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  color: _rtcStatus == rtcFailedText ? const Color(0xFFFF8A7E) : white70,
+                ),
+              ),
+            ],
+            if (_recordingError != null && status != CallStatus.ended) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(color: _callCard, borderRadius: BorderRadius.circular(12)),
+                child: Text(
+                  _recordingError!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: white70),
+                ),
+              ),
+            ],
+            if (hasWarning && _warningDismissed && status != CallStatus.ended) ...[
+              const SizedBox(height: 16),
+              Semantics(
+                button: true,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => setState(() => _warningDismissed = false),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 57),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    decoration: BoxDecoration(color: context.fb.red, borderRadius: BorderRadius.circular(14)),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.gpp_maybe_outlined, size: 20, color: Colors.white),
+                        SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            '사기 전화일 수 있어요 · 경고 다시 보기',
+                            style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        );
+
+        Widget action(IconData icon, String label, VoidCallback? onPressed, {Color? bg, bool? toggled}) => Expanded(
+          child: _CircleCallAction(
+            icon: icon,
+            label: label,
+            backgroundColor: bg ?? (toggled == true ? Colors.white : _callCard),
+            foregroundColor: toggled == true ? Colors.black : Colors.white,
+            labelColor: white70,
+            toggled: toggled,
+            busy: bg != null && _busy,
+            onPressed: onPressed,
           ),
         );
 
-        Widget buildWarningCard() => _CallWarningBanner(
-          explanation: warningExplanation,
-          reasons: warningReasons,
-          hangupFocus: _hangupFocus,
-          busy: _busy,
-          redColor: palette.callEndRed,
-          onHangup: () => _endCall(call?.id),
-          onCallGuardian: () {
-            final member = effectiveCallerId == 'counterpart' ? effectiveCalleeId : effectiveCallerId;
-            _switchToGuardianCall(
-              callId: call?.id,
-              memberId: member,
-              guardian: state.snapshot?.guardian,
-            );
-          },
+        final bottomSection = Column(
+          children: [
+            if (status == CallStatus.ringing && isIncoming && call != null)
+              Row(
+                children: [
+                  action(Icons.call_end_rounded, '거절', _busy ? null : () => _endCall(call.id), bg: _callRed),
+                  action(Icons.call_rounded, '받기', _busy ? null : () => _answerCall(call.id), bg: _callGreen),
+                ],
+              )
+            else if (status != CallStatus.ended)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  action(Icons.mic_off_rounded, '음소거', _toggleMute, toggled: _muted),
+                  action(Icons.volume_up_rounded, '스피커', _toggleSpeaker, toggled: _speakerphone),
+                  action(Icons.call_end_rounded, '통화 종료', _busy ? null : () => _endCall(call?.id), bg: _callRed),
+                ],
+              ),
+            const SizedBox(height: 20),
+            const Text(
+              '시연용 음성 통화 · 실제 전화 연결 없음',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: Color(0x99FFFFFF)),
+            ),
+          ],
         );
 
+        final padding = EdgeInsets.fromLTRB(20, mediaPadding.top + 20, 20, mediaPadding.bottom + 20);
         return Theme(
           data: Theme.of(context).copyWith(
             splashFactory: NoSplash.splashFactory,
@@ -745,72 +724,29 @@ class _CallSheetState extends State<CallSheet> {
             highlightColor: Colors.transparent,
           ),
           child: ColoredBox(
-            color: darkBg,
+            color: CallUiColors.of(highContrast: context.fb.cardBorder != null).callBg,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 if (!constraints.hasBoundedHeight) {
                   return Padding(
-                    padding: EdgeInsets.fromLTRB(14, topPadding, 14, bottomPadding),
+                    padding: padding,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (hasWarning) ...[
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.55),
-                              borderRadius: BorderRadius.circular(24),
-                            ),
-                            child: buildWarningCard(),
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-                        topSection,
-                        bottomSection,
-                      ],
+                      children: [topSection, const SizedBox(height: 40), bottomSection],
                     ),
                   );
                 }
-
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    SingleChildScrollView(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(14, topPadding, 14, bottomPadding),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.max,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              topSection,
-                              bottomSection,
-                            ],
-                          ),
-                        ),
+                return SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    child: Padding(
+                      padding: padding,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [topSection, const SizedBox(height: 40), bottomSection],
                       ),
                     ),
-                    if (hasWarning)
-                      Positioned.fill(
-                        child: ColoredBox(
-                          color: Colors.black.withValues(alpha: 0.62),
-                          child: SafeArea(
-                            child: Center(
-                              child: SingleChildScrollView(
-                                padding: const EdgeInsets.all(20),
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 356),
-                                  child: buildWarningCard(),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+                  ),
                 );
               },
             ),
@@ -821,16 +757,19 @@ class _CallSheetState extends State<CallSheet> {
   }
 }
 
-/// iOS 통화 화면의 동그란 아이콘 버튼과 아래 글자 라벨.
+// Figma 2단계 통화 화면 색: 남보라 띠, 조금 밝은 카드, 빨강 종료, 초록 받기 (바탕은 CallUiColors.callBg).
+const _callCard = Color(0xFF3A3E55);
+const _callAccent = Color(0xFF5145E7);
+const _callRed = Color(0xFFE5483A);
+const _callGreen = Color(0xFF248A3D);
+
+/// 통화 화면의 동그란 아이콘 버튼과 아래 글자 라벨.
 class _CircleCallAction extends StatelessWidget {
   final IconData icon;
   final String label;
   final Color backgroundColor;
-  final Gradient? backgroundGradient;
   final Color foregroundColor;
   final Color labelColor;
-  final double circleSize;
-  final Color? borderColor;
   final bool? toggled;
   final bool busy;
   final VoidCallback? onPressed;
@@ -839,11 +778,8 @@ class _CircleCallAction extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.backgroundColor,
-    this.backgroundGradient,
     required this.foregroundColor,
     required this.labelColor,
-    this.circleSize = 78,
-    this.borderColor,
     this.toggled,
     this.busy = false,
     this.onPressed,
@@ -860,53 +796,37 @@ class _CircleCallAction extends StatelessWidget {
       onTap: enabled ? onPressed : null,
       excludeSemantics: true,
       child: InkWell(
-        splashFactory: NoSplash.splashFactory,
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
         borderRadius: BorderRadius.circular(24),
         onTap: enabled ? onPressed : null,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 78, minHeight: 78),
+          constraints: const BoxConstraints(minWidth: 64, minHeight: 64),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Opacity(
                 opacity: enabled || busy ? 1 : 0.45,
                 child: Container(
-                  width: circleSize,
-                  height: circleSize,
+                  width: 64,
+                  height: 64,
                   alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: backgroundGradient == null ? backgroundColor : null,
-                    gradient: backgroundGradient,
-                    shape: BoxShape.circle,
-                    border: borderColor != null ? Border.all(color: borderColor!, width: 1) : null,
-                  ),
+                  decoration: BoxDecoration(color: backgroundColor, shape: BoxShape.circle),
                   child: busy
                       ? SizedBox(
-                          width: 26,
-                          height: 26,
+                          width: 24,
+                          height: 24,
                           child: CircularProgressIndicator(strokeWidth: 2.5, color: foregroundColor),
                         )
-                      : Icon(icon, size: 32, color: foregroundColor),
+                      : Icon(icon, size: 28, color: foregroundColor),
                 ),
               ),
               const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w400,
-                      height: 1.25,
-                      color: labelColor,
-                    ),
-                  ),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.25, color: labelColor),
                 ),
               ),
             ],
@@ -917,56 +837,47 @@ class _CircleCallAction extends StatelessWidget {
   }
 }
 
-/// 통화 화면 위에 뜨는 iOS 스타일 위험 경고 카드 (기획서 5.3, 7.3: 깜박이지 않음, 쉬운 설명 한 줄, [통화 끊기]).
-class _CallWarningBanner extends StatelessWidget {
+/// Figma 2단계 큰 경고 (기획서 5.3, 7.3: 깜박이지 않음, 쉬운 설명, [통화 끊기]):
+/// 위쪽 빨간 머리("사기 전화일 수 있어요!") + 아래 짙은 본문([통화 끊기], 계속 통화, [사기 신고·도움]).
+class _CallWarningView extends StatelessWidget {
   final String explanation;
   final List<String> reasons;
   final FocusNode hangupFocus;
   final bool busy;
-  final Color redColor;
+  final double topPadding;
   final VoidCallback onHangup;
+  final VoidCallback onContinue;
   final VoidCallback? onCallGuardian;
 
-  const _CallWarningBanner({
+  const _CallWarningView({
     required this.explanation,
     required this.reasons,
     required this.hangupFocus,
     required this.busy,
-    required this.redColor,
+    required this.topPadding,
     required this.onHangup,
+    required this.onContinue,
     this.onCallGuardian,
   });
 
   @override
   Widget build(BuildContext context) {
     final c = context.fb;
-    return Semantics(
-      liveRegion: true,
-      container: true,
-      label: '보이스피싱 위험 경고. $explanation',
-      child: FocusTraversalGroup(
-        policy: OrderedTraversalPolicy(),
-        // Figma S2-03: 위쪽 빨간 머리("사기 전화일 수 있어요") + 아래 흰 본문(이유·통화 끊기).
-        child: Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: c.cardBorder ?? redColor, width: 1.5),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.32),
-                blurRadius: 28,
-                offset: const Offset(0, 12),
-              ),
-            ],
-          ),
+    const white = Colors.white;
+    return _FillOrScroll(
+      color: CallUiColors.of(highContrast: context.fb.cardBorder != null).callBg,
+      child: Semantics(
+        liveRegion: true,
+        container: true,
+        label: '보이스피싱 위험 경고. $explanation',
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
-                color: c.redStrong,
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                color: c.cardBorder != null ? c.redStrong : c.red,
+                padding: EdgeInsets.fromLTRB(24, topPadding + 28, 24, 28),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -974,76 +885,80 @@ class _CallWarningBanner extends StatelessWidget {
                       children: [
                         Semantics(
                           label: '위험 경고',
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                            child: Icon(Icons.gpp_maybe_outlined, size: 24, color: c.redStrong),
-                          ),
+                          child: const Icon(Icons.gpp_maybe_outlined, size: 40, color: white),
                         ),
                         const SizedBox(width: 10),
-                        const Expanded(
+                        const Flexible(
                           child: Text(
                             '보이스피싱 위험 경고',
-                            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Colors.white),
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: white),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 16),
                     const Text(
-                      '사기 전화일 수 있어요',
-                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -.6, color: Colors.white),
+                      '사기 전화일 수 있어요!',
+                      style: TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w800,
+                        height: 1.3,
+                        letterSpacing: -.8,
+                        color: white,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      explanation,
+                      style: const TextStyle(fontSize: 17, height: 1.5, fontWeight: FontWeight.w700, color: white),
+                    ),
+                    for (final r in reasons)
+                      BulletText(
+                        r,
+                        style: const TextStyle(fontSize: 14, height: 1.5, color: white, fontWeight: FontWeight.w600),
+                      ),
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: white.withValues(alpha: .22),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.vibration_rounded, size: 16, color: white),
+                          SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              '진동·경고음으로 알렸어요',
+                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: white),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.fromLTRB(20, 28, 20, 28),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      explanation,
-                      style: TextStyle(fontSize: 15.2, height: 1.5, fontWeight: FontWeight.w700, color: c.ink),
+                    Focus(
+                      focusNode: hangupFocus,
+                      child: FbButton(
+                        '통화 끊기',
+                        variant: FbButtonVariant.white,
+                        busy: busy,
+                        onPressed: busy ? null : onHangup,
+                      ),
                     ),
-                    if (reasons.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      for (final reason in reasons)
-                        BulletText(
-                          reason,
-                          style: TextStyle(fontSize: 13.4, height: 1.5, color: c.ink2, fontWeight: FontWeight.w600),
-                        ),
-                    ],
-              const SizedBox(height: 16),
-              Focus(
-                focusNode: hangupFocus,
-                child: FilledButton.icon(
-                  onPressed: busy ? null : onHangup,
-                  icon: ExcludeSemantics(child: Icon(FbIcons.phone, size: 20, color: Colors.white)),
-                  label: busy
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
-                        )
-                      : const Text(
-                          '통화 끊기',
-                          style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: Colors.white),
-                        ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: redColor,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: redColor.withValues(alpha: 0.6),
-                    splashFactory: NoSplash.splashFactory,
-                    minimumSize: const Size(57, 57),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    elevation: 0,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              FraudHelpButton(onCallGuardian: onCallGuardian),
+                    const SizedBox(height: 4),
+                    FbTextButton('계속 통화', color: white, fontSize: 15.5, onPressed: busy ? null : onContinue),
+                    const SizedBox(height: 8),
+                    FraudHelpButton(onCallGuardian: onCallGuardian),
                   ],
                 ),
               ),
@@ -1053,4 +968,87 @@ class _CallWarningBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Figma 2단계 "통화를 끝냈어요": 경고가 뜬 통화를 끊은 뒤 보여 줍니다.
+class _CallEndedView extends StatelessWidget {
+  final VoidCallback onConfirm;
+  const _CallEndedView({required this.onConfirm});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final pad = MediaQuery.paddingOf(context);
+    Widget done(String text) => Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Icon(FbIcons.check, size: 20, color: c.tealStrong),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.ink),
+            ),
+          ),
+        ],
+      ),
+    );
+    return _FillOrScroll(
+      color: c.card,
+      padding: EdgeInsets.fromLTRB(24, pad.top + 16, 24, pad.bottom + 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Align(alignment: Alignment.centerLeft, child: Brand()),
+          const SizedBox(height: 64),
+          Center(
+            child: Container(
+              width: 104,
+              height: 104,
+              decoration: BoxDecoration(color: c.tealSoft, shape: BoxShape.circle),
+              child: Icon(FbIcons.check, size: 52, color: c.teal),
+            ),
+          ),
+          const SizedBox(height: 24),
+          Semantics(
+            liveRegion: true,
+            header: true,
+            child: Text(
+              '통화를 끝냈어요',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -.6, color: c.ink),
+            ),
+          ),
+          const SizedBox(height: 28),
+          done('보호자에게 바로 알렸어요'),
+          done('주의 모드가 24시간 켜졌어요'),
+          const SizedBox(height: 40),
+          FbButton('확인', onPressed: onConfirm),
+        ],
+      ),
+    );
+  }
+}
+
+/// 높이가 정해져 있으면 화면을 [color]로 채우고 스크롤하며, 시트처럼 높이가 열려 있으면 내용 높이만 차지합니다.
+class _FillOrScroll extends StatelessWidget {
+  final Color color;
+  final EdgeInsets padding;
+  final Widget child;
+
+  const _FillOrScroll({required this.color, required this.child, this.padding = EdgeInsets.zero});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => ColoredBox(
+      color: color,
+      child: constraints.hasBoundedHeight
+          ? SizedBox(
+              height: constraints.maxHeight,
+              child: SingleChildScrollView(padding: padding, child: child),
+            )
+          : Padding(padding: padding, child: child),
+    ),
+  );
 }

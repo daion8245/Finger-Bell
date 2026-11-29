@@ -140,44 +140,6 @@ class _TimelineItemRow extends StatelessWidget {
   }
 }
 
-/// 위험 기록 목록의 사건 한 줄. 누르면 시간순 근거 요약을 엽니다 (기획서 5.8).
-class IncidentHistoryRow extends StatelessWidget {
-  final Incident incident;
-  final FamilySnapshot data;
-  final DateTime now;
-  final VoidCallback onTap;
-
-  const IncidentHistoryRow({
-    super.key,
-    required this.incident,
-    required this.data,
-    required this.now,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.fb;
-    final m = data.memberOrNull(incident.memberId);
-    final items = [...incident.items]..sort((a, b) => a.at.compareTo(b.at));
-    final firstSummary = items.isNotEmpty ? items.first.summary : '주의 모드 사건';
-    final endLabel = incident.isOpen
-        ? '진행 중'
-        : (incident.endedBy == 'guardian' ? '보호자 해제' : '종료됨');
-    return FbListRow(
-      leading: TxLogo(icon: incident.isOpen ? FbIcons.alert : FbIcons.shield, blue: !incident.isOpen),
-      title: Text('${m?.label ?? incident.memberId} · $firstSummary'),
-      subtitle: '${formatWhen(incident.startedAt, now)} · 항목 ${items.length}건',
-      trailing: Text(
-        endLabel,
-        style: FbText.note(c).copyWith(color: incident.isOpen ? c.redStrong : c.muted),
-      ),
-      chevron: true,
-      onTap: onTap,
-    );
-  }
-}
-
 /// 사건의 시간순 근거 요약 시트 (기획서 5.8).
 class IncidentSummarySheet extends StatelessWidget {
   final String incidentId;

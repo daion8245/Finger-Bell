@@ -7,8 +7,10 @@ import 'app_prefs.dart';
 import 'prefs_store.dart';
 
 /// 화면 탭. [alerts](가족 알림)는 보호자에게만 있습니다.
+/// [bank]는 가상 은행 홈, [history]는 어르신·아이의 거래 내역이자 보호자의 위험 기록입니다.
 enum AppTab {
   home,
+  bank,
   history,
   alerts,
   safety,

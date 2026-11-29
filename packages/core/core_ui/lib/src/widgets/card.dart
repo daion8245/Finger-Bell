@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/fb_colors.dart';
+import '../theme/fb_icons.dart';
 import '../theme/fb_text.dart';
 import '../theme/fb_theme.dart';
 
@@ -32,6 +33,60 @@ class FbCard extends StatelessWidget {
       padding: padding,
       child: child,
     );
+  }
+}
+
+/// 왼쪽에 남보라 띠가 있는 알림 카드 (Figma 주의 모드 카드·보호자 위험 알림).
+class FbAccentCard extends StatelessWidget {
+  final Widget child;
+  final Color color;
+  final Color? accent;
+  final EdgeInsetsGeometry padding;
+
+  const FbAccentCard({super.key, required this.child, required this.color, this.accent, this.padding = const EdgeInsets.all(18)});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    // 둥근 모서리에는 보이는 테두리 색이 하나여야 하므로, 고대비에서는 네 변 모두 진한 테두리 색입니다.
+    final hc = c.cardBorder;
+    final side = hc == null ? BorderSide.none : BorderSide(color: hc, width: 2);
+    return Container(
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(16),
+        border: Border(left: BorderSide(color: hc ?? accent ?? c.blue, width: 4), top: side, right: side, bottom: side),
+      ),
+      padding: padding,
+      child: child,
+    );
+  }
+}
+
+/// 카드 밖 화면 소제목 (Figma "최근 거래", "최근 거래내역 >"). [onTap]이 있으면 오른쪽 화살표와 함께 누를 수 있습니다.
+class SectionTitle extends StatelessWidget {
+  final String title;
+  final String? trailing;
+  final VoidCallback? onTap;
+
+  const SectionTitle(this.title, {super.key, this.trailing, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final row = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: onTap != null ? 57 : 40),
+      child: Row(
+        children: [
+          Flexible(child: Semantics(header: true, child: Text(title, style: FbText.cardTitle(c).copyWith(fontSize: 20)))),
+          if (onTap != null) ExcludeSemantics(child: Icon(FbIcons.chevron, size: 24, color: c.ink)),
+          const Spacer(),
+          if (trailing != null) Text(trailing!, style: FbText.note(c)),
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return Semantics(button: true, child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(12), child: row));
   }
 }
 

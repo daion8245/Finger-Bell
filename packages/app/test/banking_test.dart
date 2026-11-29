@@ -43,21 +43,36 @@ Future<void> settle(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('senior home keeps existing buttons, omits loan, and opens accounts sheet from 조회', (tester) async {
-    await pumpBankingApp(tester);
-    expect(find.text('송금'), findsOneWidget);
-    expect(find.text('결제'), findsOneWidget);
-    expect(find.text('조회'), findsOneWidget);
-    // 대출은 어르신 큰 버튼 홈에 내놓지 않습니다 (기획서 7.1 Ⅱ-⑥).
+  testWidgets('bank tab (Figma 가상 은행 홈) opens accounts, savings detail → 해지, and loan', (tester) async {
+    final (_, _, shell) = await pumpBankingApp(tester);
+    // 홈에는 송금·대출이 없고 은행 탭에 모입니다.
+    expect(find.text('송금'), findsNothing);
     expect(find.textContaining('대출'), findsNothing);
 
-    await tester.tap(find.text('조회'));
+    shell.switchTab(AppTab.bank);
     await settle(tester);
+    expect(find.text('송금'), findsOneWidget);
+    expect(find.text('결제'), findsOneWidget);
+    expect(find.text('대출'), findsOneWidget);
+    expect(find.text('한도 조회 및 신청'), findsOneWidget);
 
+    // 보유 총 자산 → 계좌 조회
+    await tester.tap(find.textContaining('보유 총 자산'));
+    await settle(tester);
     expect(find.text('계좌 조회'), findsOneWidget);
-    expect(find.text('노후 생활비 통장'), findsOneWidget);
     expect(find.text('만기 전 해지'), findsOneWidget);
     expect(find.text('대출 한도 조회·신청'), findsOneWidget);
+    await tester.tap(find.byTooltip('닫기').last);
+    await settle(tester);
+
+    // 적금 [상세] → 만기일·약정 이율·안내 → [적금 해지]로 만기 전 해지 흐름
+    await tester.tap(find.text('상세'));
+    await settle(tester);
+    expect(find.text('약정 이율'), findsOneWidget);
+    expect(find.textContaining('받는 이자가 줄어들 수 있어요.'), findsOneWidget);
+    await tester.tap(find.text('적금 해지'));
+    await settle(tester);
+    expect(find.text('만기 전 해지 안내'), findsOneWidget);
   });
 
   testWidgets('savings early cancellation flow in caution mode goes through disclosure, dialog, comprehension, question, and 30-min hold', (tester) async {
@@ -149,7 +164,9 @@ void main() {
     await settle(tester);
 
     expect(repo.calls, contains('cancelSavings:senior:a2:pending'));
-    expect(find.text('거래를 30분 동안 보류했어요'), findsOneWidget);
+    expect(find.text('30분 동안 해지를 보류했어요'), findsOneWidget);
+    expect(find.text('해지 보류 중'), findsOneWidget);
+    expect(find.text('해지 취소하기(되돌리기)'), findsOneWidget);
   });
 
   testWidgets('loan flow shows 5-step disclosure, glossary, and updates monthly payment when amount is picked', (tester) async {

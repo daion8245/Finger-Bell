@@ -76,10 +76,13 @@ void main() {
     repo.snapshotJson = demoSnapshotJson(requests: [pendingTransferJson()]);
     await tester.tap(find.text('보호자에게 확인 요청'));
     await settle(tester);
-    expect(find.text('거래를 30분 동안 보류했어요'), findsOneWidget);
-    expect(find.text('취소'), findsOneWidget);
+    expect(find.text('30분 동안 송금을 보류했어요'), findsOneWidget);
+    expect(find.text('송금 취소하기(되돌리기)'), findsOneWidget);
+    expect(find.text('보호자와 통화하기'), findsOneWidget);
 
-    await tester.tap(find.text('취소'));
+    await tester.ensureVisible(find.text('송금 취소하기(되돌리기)'));
+    await settle(tester);
+    await tester.tap(find.text('송금 취소하기(되돌리기)'));
     await settle(tester);
     expect(repo.calls, contains('cancel:req-1:senior'));
     expect(find.text('송금이 취소됐어요'), findsOneWidget);
@@ -213,7 +216,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('caution-option-0')));
     await settle(tester);
-    expect(find.text('거래를 30분 동안 보류했어요'), findsOneWidget);
+    expect(find.text('30분 동안 송금을 보류했어요'), findsOneWidget);
   });
 
   testWidgets('caution verdict after question in caution mode shows new explanation and requires fresh confirmation', (tester) async {
