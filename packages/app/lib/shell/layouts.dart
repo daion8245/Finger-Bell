@@ -9,32 +9,38 @@ import 'banners.dart';
 
 typedef NavEntry = (AppTab tab, String label, IconData icon);
 
-const _memberNav = <NavEntry>[
-  (AppTab.home, '홈', FbIcons.home),
-  (AppTab.history, '내역', FbIcons.list),
-  (AppTab.safety, '안심', FbIcons.shield),
-  (AppTab.settings, '설정', FbIcons.gear),
-];
-
+// Figma 하단 메뉴: 어르신 홈·은행·설정, 보호자 홈·기록·알림·설정.
+// 아이는 시안에 없어 어르신 메뉴에 안심 모드(안심)만 더합니다.
 List<NavEntry> navFor(Persona p) => switch (p) {
-  Persona.senior => _memberNav,
+  Persona.senior => const [
+    (AppTab.home, '홈', FbIcons.home),
+    (AppTab.bank, '은행', FbIcons.bank),
+    (AppTab.settings, '설정', FbIcons.gear),
+  ],
   Persona.child => const [
     (AppTab.home, '홈', FbIcons.home),
-    (AppTab.history, '용돈', FbIcons.list),
+    (AppTab.bank, '은행', FbIcons.bank),
     (AppTab.safety, '안심', FbIcons.shield),
     (AppTab.settings, '설정', FbIcons.gear),
   ],
-  // 보호자도 내 계좌(홈·내역)는 똑같이 쓰고, 가족 알림·관리가 더 있습니다.
   Persona.guardian => const [
     (AppTab.home, '홈', FbIcons.home),
-    (AppTab.history, '내역', FbIcons.list),
+    (AppTab.history, '기록', FbIcons.history),
     (AppTab.alerts, '알림', FbIcons.bell),
-    (AppTab.safety, '관리', FbIcons.users),
     (AppTab.settings, '설정', FbIcons.gear),
   ],
 };
 
-/// 상단의 시연 사용자 전환 (어르신 / 아이 / 보호자).
+/// 하단 메뉴에 없는 화면은 들어온 메뉴를 켜 둡니다 (거래 내역 → 은행, 가족 관리 → 홈 등).
+AppTab navTabFor(Persona p, AppTab tab) => switch ((p, tab)) {
+  (Persona.guardian, AppTab.safety) => AppTab.home,
+  (Persona.guardian, AppTab.bank) => AppTab.settings,
+  (_, AppTab.history || AppTab.alerts) when p != Persona.guardian => AppTab.bank,
+  (Persona.senior, AppTab.safety) => AppTab.settings,
+  _ => tab,
+};
+
+/// 시연 사용자 전환 (어르신 / 아이 / 보호자). 시안의 상단 막대에는 없어 설정에 둡니다.
 class PersonaSwitch extends StatelessWidget {
   const PersonaSwitch({super.key});
 
@@ -45,16 +51,15 @@ class PersonaSwitch extends StatelessWidget {
     return Semantics(
       label: '시연할 사용자 선택',
       child: FbSegmented<Persona>(
-        compact: true,
         options: [for (final p in Persona.values) (p, p.label)],
         value: persona,
-        onChanged: (p) => shell.goto(p, shell.state.tab),
+        onChanged: (p) => shell.goto(p, AppTab.home),
       ),
     );
   }
 }
 
-/// 알림 종 (확인할 것이 있으면 빨간 점). 아이콘만 두지 않고 글자를 함께 붙입니다.
+/// 알림 종 (확인할 것이 있으면 빨간 점). Figma TopAppBar처럼 아이콘만 보이고, 읽기 라벨을 붙입니다.
 class BellButton extends StatelessWidget {
   const BellButton({super.key});
 
@@ -79,30 +84,21 @@ class BellButton extends StatelessWidget {
           onTap: openAlerts,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 57, minHeight: 57),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
+            child: Center(
+              child: Stack(
+                clipBehavior: Clip.none,
                 children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Icon(FbIcons.bell, color: c.ink2, size: 21),
-                      if (dot)
-                        Positioned(
-                          top: 0,
-                          right: 0,
-                          child: Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(color: c.red, shape: BoxShape.circle),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text('새 알림', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: c.ink2)),
+                  Icon(FbIcons.bell, color: c.ink, size: 24),
+                  if (dot)
+                    Positioned(
+                      top: 1,
+                      right: 2,
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(color: c.red, shape: BoxShape.circle),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -162,7 +158,7 @@ class _MobileLayoutState extends State<MobileLayout> {
   Widget build(BuildContext context) {
     final c = context.fb;
     final shell = context.watch<ShellCubit>().state;
-    final narrow = MediaQuery.sizeOf(context).width < 380;
+    final navTab = navTabFor(shell.persona, shell.tab);
     return BlocListener<ShellCubit, ShellState>(
       listenWhen: (a, b) => a.tab != b.tab || a.persona != b.persona,
       listener: (_, _) {
@@ -177,22 +173,13 @@ class _MobileLayoutState extends State<MobileLayout> {
                 color: c.card,
                 border: Border(bottom: BorderSide(color: c.cardBorder ?? c.line)),
               ),
-              padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 8, 8, 8),
-              child: Row(
+              padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top, 4, 0),
+              // Figma TopAppBar: 왼쪽 방패 + 핑거벨, 오른쪽 알림 종.
+              child: const Row(
                 children: [
-                  Brand(showWordmark: !narrow),
-                  const SizedBox(width: 8),
-                  // Figma TopAppBar: 핑거벨 · 사용자 전환 · 알림을 한 줄에 둡니다.
-                  const Expanded(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        Flexible(child: PersonaSwitch()),
-                        SizedBox(width: 4),
-                        BellButton(),
-                      ],
-                    ),
-                  ),
+                  Brand(),
+                  Spacer(),
+                  BellButton(),
                 ],
               ),
             ),
@@ -221,7 +208,7 @@ class _MobileLayoutState extends State<MobileLayout> {
                       child: _BottomNavItem(
                         label: label,
                         icon: icon,
-                        selected: shell.tab == tab,
+                        selected: navTab == tab,
                         onTap: () => context.read<ShellCubit>().switchTab(tab),
                       ),
                     ),

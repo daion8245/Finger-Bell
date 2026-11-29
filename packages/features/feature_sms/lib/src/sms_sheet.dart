@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:core_family/core_family.dart';
 import 'package:core_shell/core_shell.dart';
 import 'package:core_ui/core_ui.dart';
@@ -27,7 +25,8 @@ Future<void> openSmsSheet(
   ),
 );
 
-/// iOS 메시지 앱 모양의 대화 목록 · 대화 화면 · 링크 차단 안내 화면.
+/// 시연용 문자 화면 (Figma 1단계): 문자 목록 · 대화 · 링크 차단 화면.
+/// 번호를 누르면 "앱 내 인터넷 통화로 연결할까요?"를 먼저 묻습니다 (Figma 2단계).
 class SmsSheet extends StatefulWidget {
   final String memberId;
   final String? initialSenderPhone;
@@ -54,6 +53,10 @@ class _SmsSheetState extends State<SmsSheet> {
   String? _selectedPhone;
   ({SmsMessage message, String url})? _blocked;
 
+  // shortcut: [이 문자 지우기]는 서버에 지우기 API가 없어 이 화면에서만 숨깁니다. 앱을 다시 켜면 다시 보여요.
+  // 시연 뒤에도 지워진 채로 남아야 하면 서버에 지우기 API를 추가하세요.
+  final Set<String> _hidden = {};
+
   @override
   void initState() {
     super.initState();
@@ -69,6 +72,12 @@ class _SmsSheetState extends State<SmsSheet> {
       _selectedPhone = widget.initialSenderPhone;
       _blocked = null;
     }
+  }
+
+  void _say(String message, {bool speak = false}) {
+    try {
+      context.read<ShellCubit>().say(message, toast: !speak, vibrate: const [], speak: speak);
+    } catch (_) {}
   }
 
   void _openConversation(String senderPhone) {
@@ -87,25 +96,53 @@ class _SmsSheetState extends State<SmsSheet> {
 
   void _openBlockedLink(SmsMessage message, String url) {
     setState(() => _blocked = (message: message, url: url));
-    try {
-      context.read<ShellCubit>().say(
-        '이 링크를 열지 않았어요. ${message.explanation}',
-        toast: false,
-        vibrate: const [],
-        speak: true,
-      );
-    } catch (_) {}
+    _say('이 링크를 열지 않았어요. ${message.explanation}', speak: true);
   }
 
-  void _closeBlockedLink() {
-    setState(() => _blocked = null);
+  void _closeBlockedLink() => setState(() => _blocked = null);
+
+  void _deleteMessage(SmsMessage message) {
+    setState(() {
+      _hidden.add(message.id);
+      _selectedPhone = null;
+      _blocked = null;
+    });
+    _say('문자를 지웠어요');
+  }
+
+  /// Figma 2단계: 번호를 누르면 시연용 인터넷 통화로 연결할지 먼저 묻습니다.
+  Future<void> _confirmCall(String phone) async {
+    final ok = await showFbSheet<bool>(
+      context,
+      builder: (ctx) {
+        final c = ctx.fb;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 8),
+            Semantics(
+              header: true,
+              child: Text(
+                '앱 내 인터넷 통화로\n연결할까요?',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, height: 1.35, letterSpacing: -.5, color: c.ink),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text('실제 전화가 아닌 시연용 통화예요.\n앱 안에서 인터넷으로 연결해요.', style: FbText.body(c)),
+            const SizedBox(height: 20),
+            FbButton('통화하기', onPressed: () => Navigator.of(ctx).pop(true)),
+            const SizedBox(height: 8),
+            FbButton.gray('취소', onPressed: () => Navigator.of(ctx).pop(false)),
+          ],
+        );
+      },
+    );
+    if (ok == true && mounted) widget.onTapPhone?.call(phone);
   }
 
   @override
   Widget build(BuildContext context) {
-    final highContrast = context.fb.cardBorder != null;
-    final palette = SmsPalette.of(highContrast: highContrast);
-
+    final c = context.fb;
     return BlocBuilder<FamilyCubit, FamilyState>(
       builder: (context, state) {
         if (!state.isReady) {
@@ -113,21 +150,20 @@ class _SmsSheetState extends State<SmsSheet> {
         }
         final member = state.data.memberOrNull(widget.memberId);
         if (member == null) {
-          return Center(
-            child: Text(
-              '메시지 없음',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: palette.ink2),
-            ),
-          );
+          return Center(child: Text('받은 문자가 없어요', style: FbText.body(c)));
         }
 
         final now = context.read<FamilyCubit>().now();
-        final conversations = sortSmsConversationsNewestFirst(member.smsConversations);
+        final conversations = [
+          for (final conv in sortSmsConversationsNewestFirst(member.smsConversations))
+            if (_visible(conv).isNotEmpty) conv,
+        ];
         final active = _selectedPhone == null
             ? null
             : conversations.where((c) => c.senderPhone == _selectedPhone).firstOrNull;
         final blocked = _blocked;
         final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+        final onTapPhone = widget.onTapPhone == null ? null : _confirmCall;
 
         final Widget child;
         if (blocked != null) {
@@ -146,11 +182,12 @@ class _SmsSheetState extends State<SmsSheet> {
             key: ValueKey('thread-${active.senderPhone}'),
             child: _ConversationThreadView(
               conversation: active,
+              messages: _visible(active),
               now: now,
-              palette: palette,
               onBack: _closeConversation,
               onOpenBlockedLink: _openBlockedLink,
-              onTapPhone: widget.onTapPhone,
+              onDelete: _deleteMessage,
+              onTapPhone: onTapPhone,
               onCallGuardian: widget.onCallGuardian,
             ),
           );
@@ -160,7 +197,6 @@ class _SmsSheetState extends State<SmsSheet> {
             child: _ConversationListView(
               conversations: conversations,
               now: now,
-              palette: palette,
               onSelectConversation: (conv) => _openConversation(conv.senderPhone),
             ),
           );
@@ -184,49 +220,413 @@ class _SmsSheetState extends State<SmsSheet> {
       },
     );
   }
+
+  /// 지우지 않은 문자 (시간순).
+  List<SmsMessage> _visible(SmsConversation conv) {
+    final sorted = sortSmsMessagesChronological(conv.messages);
+    final all = sorted.isNotEmpty
+        ? sorted
+        : (conv.lastMessage.body.isNotEmpty ? [conv.lastMessage] : const <SmsMessage>[]);
+    return [for (final m in all) if (!_hidden.contains(m.id)) m];
+  }
 }
 
-class _ConversationListView extends StatelessWidget {
-  final List<SmsConversation> conversations;
-  final DateTime now;
-  final SmsPalette palette;
-  final ValueChanged<SmsConversation> onSelectConversation;
-
-  const _ConversationListView({
-    required this.conversations,
-    required this.now,
-    required this.palette,
-    required this.onSelectConversation,
-  });
+/// "시연용 화면" 꼬리표 (Figma).
+class _DemoTag extends StatelessWidget {
+  const _DemoTag();
 
   @override
   Widget build(BuildContext context) {
-    final bottomClearance = MediaQuery.paddingOf(context).bottom + 16;
+    final c = context.fb;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: c.soft, borderRadius: BorderRadius.circular(99)),
+        child: Text('시연용 화면', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: c.muted)),
+      ),
+    );
+  }
+}
 
-    final header = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-          child: Semantics(
-            header: true,
-            child: Text(
-              '메시지',
-              style: TextStyle(
-                fontSize: 34,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.5,
-                color: palette.ink,
+/// 화면 머리: 시연용 꼬리표, [뒤로], 제목, 오른쪽 버튼.
+class _Header extends StatelessWidget {
+  final Widget title;
+  final VoidCallback? onBack;
+  final Widget? trailing;
+
+  const _Header({required this.title, this.onBack, this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    return Container(
+      color: c.card,
+      padding: const EdgeInsets.fromLTRB(16, 10, 6, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _DemoTag(),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 57),
+            child: Row(
+              children: [
+                if (onBack != null)
+                  _IconAction(
+                    key: const ValueKey('conversation-back-button'),
+                    icon: Icons.chevron_left_rounded,
+                    label: '뒤로',
+                    size: 30,
+                    onTap: onBack!,
+                  ),
+                Expanded(child: title),
+                ?trailing,
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _IconAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final double size;
+  final Color? color;
+  final VoidCallback onTap;
+
+  const _IconAction({super.key, required this.icon, required this.label, required this.onTap, this.size = 24, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        label: label,
+        onTap: onTap,
+        excludeSemantics: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 57, minHeight: 57),
+            child: Center(child: Icon(icon, size: size, color: color ?? context.fb.ink)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Figma 1단계 "문자": 검색, 받은 문자, 위험 문자 알림 띠, 대화 카드.
+class _ConversationListView extends StatefulWidget {
+  final List<SmsConversation> conversations;
+  final DateTime now;
+  final ValueChanged<SmsConversation> onSelectConversation;
+
+  const _ConversationListView({required this.conversations, required this.now, required this.onSelectConversation});
+
+  @override
+  State<_ConversationListView> createState() => _ConversationListViewState();
+}
+
+class _ConversationListViewState extends State<_ConversationListView> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final q = _query.trim();
+    final shown = [
+      for (final conv in widget.conversations)
+        if (q.isEmpty || conv.displaySender.contains(q) || conv.senderPhone.contains(q) || conv.lastMessage.body.contains(q)) conv,
+    ];
+    final danger = widget.conversations.where((c) => c.hasDanger).firstOrNull;
+    final children = <Widget>[
+      TextField(
+        onChanged: (v) => setState(() => _query = v),
+        style: FbText.body(c).copyWith(color: c.ink),
+        decoration: InputDecoration(
+          hintText: '문자 검색',
+          prefixIcon: Icon(Icons.search_rounded, color: c.muted),
+          filled: true,
+          fillColor: c.soft,
+          isDense: true,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+        ),
+      ),
+      const SizedBox(height: 16),
+      Text('받은 문자', style: FbText.note(c)),
+      const SizedBox(height: 8),
+      if (danger != null && q.isEmpty) ...[
+        Semantics(
+          button: true,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => widget.onSelectConversation(danger),
+            child: FbAccentCard(
+              color: c.redSoft,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  ExcludeSemantics(child: Icon(Icons.verified_user_outlined, size: 18, color: c.blue)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '위험한 문자가 도착했어요',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: c.redStrong),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
         ),
-        Divider(height: 1, color: palette.divider),
+        const SizedBox(height: 10),
       ],
+      if (shown.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 40),
+          child: Center(child: Text(q.isEmpty ? '받은 문자가 없어요' : '찾는 문자가 없어요', style: FbText.body(c))),
+        ),
+      for (final conv in shown) ...[
+        _ConversationCard(
+          key: ValueKey('conv-${conv.senderPhone}'),
+          conversation: conv,
+          now: widget.now,
+          onTap: () => widget.onSelectConversation(conv),
+        ),
+        const SizedBox(height: 10),
+      ],
+    ];
+    final bottom = MediaQuery.paddingOf(context).bottom + 16;
+    return ColoredBox(
+      color: c.bg,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final header = _Header(
+            title: Semantics(
+              header: true,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Text('문자', style: FbText.greet(c)),
+              ),
+            ),
+          );
+          if (!constraints.hasBoundedHeight) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                header,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+                ),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              header,
+              Expanded(
+                child: ListView(padding: EdgeInsets.fromLTRB(16, 12, 16, bottom), children: children),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 대화 카드: 이름·시각, 미리보기 두 줄, 위험·주의 꼬리표(아이콘 + 글자).
+class _ConversationCard extends StatelessWidget {
+  final SmsConversation conversation;
+  final DateTime now;
+  final VoidCallback onTap;
+
+  const _ConversationCard({super.key, required this.conversation, required this.now, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final conv = conversation;
+    final danger = conv.hasDanger;
+    final caution = !danger && (conv.messages.any((m) => m.isCaution) || conv.lastMessage.isCaution);
+    final hasLink = conv.messages.any((m) => m.links.isNotEmpty) || conv.lastMessage.links.isNotEmpty;
+    final tag = danger ? (hasLink ? '위험 문자 · 링크 포함' : '위험 문자') : (caution ? '주의가 필요한 문자' : null);
+    final whenText = formatSmsListWhen(conv.lastMessage.at, now);
+    return Semantics(
+      button: true,
+      label: '${conv.displaySender}${tag == null ? '' : ', $tag'}, $whenText, ${conv.lastMessage.body}',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: FbCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  if (danger) ...[
+                    Container(width: 8, height: 8, decoration: BoxDecoration(color: c.blue, shape: BoxShape.circle)),
+                    const SizedBox(width: 6),
+                  ],
+                  if (conv.senderName.trim().isEmpty) ...[
+                    Icon(Icons.person_rounded, size: 18, color: c.muted),
+                    const SizedBox(width: 4),
+                  ],
+                  Expanded(
+                    child: Text(
+                      conv.displaySender,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.ink),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(whenText, style: FbText.small(c)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                conv.lastMessage.body,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14.5, height: 1.45, color: c.ink2),
+              ),
+              if (tag != null) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded, size: 14, color: danger ? c.redStrong : c.warningStrong),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        tag,
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: danger ? c.redStrong : c.warningStrong),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Figma 1단계 대화: "핑거벨 · 위험한 문자예요" 띠, 말풍선, 왜 위험할까요?, [이 문자 지우기], 링크는 열지 않을게요.
+class _ConversationThreadView extends StatelessWidget {
+  final SmsConversation conversation;
+  final List<SmsMessage> messages;
+  final DateTime now;
+  final VoidCallback onBack;
+  final void Function(SmsMessage message, String url) onOpenBlockedLink;
+  final ValueChanged<SmsMessage> onDelete;
+  final ValueChanged<String>? onTapPhone;
+  final VoidCallback? onCallGuardian;
+
+  const _ConversationThreadView({
+    required this.conversation,
+    required this.messages,
+    required this.now,
+    required this.onBack,
+    required this.onOpenBlockedLink,
+    required this.onDelete,
+    this.onTapPhone,
+    this.onCallGuardian,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final conv = conversation;
+    final danger = messages.any((m) => m.isDanger);
+    final caution = !danger && messages.any((m) => m.isCaution);
+    final bottom = MediaQuery.paddingOf(context).bottom + 24;
+
+    final header = _Header(
+      onBack: onBack,
+      title: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 6,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(conv.displaySender, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: c.ink)),
+          ),
+          if (conv.senderName.trim().isNotEmpty && conv.senderPhone.trim().isNotEmpty)
+            Text(conv.senderPhone, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.ink2)),
+        ],
+      ),
+      trailing: onTapPhone != null && conv.senderPhone.trim().isNotEmpty
+          ? _IconAction(
+              key: const ValueKey('conversation-call-button'),
+              icon: Icons.phone_outlined,
+              label: '전화',
+              color: c.blue,
+              onTap: () => onTapPhone!(conv.senderPhone),
+            )
+          : null,
     );
 
+    final children = <Widget>[
+      if (danger || caution) ...[
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: danger ? c.redSoft : c.warningSoft,
+            borderRadius: BorderRadius.circular(12),
+            border: c.cardBorder != null ? Border.all(color: c.cardBorder!, width: 1.5) : null,
+          ),
+          child: Row(
+            children: [
+              ExcludeSemantics(child: Icon(Icons.verified_user_outlined, size: 17, color: c.blue)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  danger ? '핑거벨 · 위험한 문자예요' : '핑거벨 · 확인이 필요한 문자예요',
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: danger ? c.redStrong : c.warningStrong),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+      for (var i = 0; i < messages.length; i++) ...[
+        if (shouldShowThreadTimestamp(messages, i))
+          Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 12, bottom: 8),
+            child: Text(formatSmsThreadWhen(messages[i].at, now), style: FbText.small(c)),
+          ),
+        SmsBubble(
+          key: ValueKey('sms-${messages[i].id}'),
+          message: messages[i],
+          now: now,
+          onTapLink: (url) => onOpenBlockedLink(messages[i], url),
+          onTapPhone: onTapPhone,
+          onCallGuardian: onCallGuardian,
+          onDelete: () => onDelete(messages[i]),
+          onKeepLinkClosed: onBack,
+        ),
+        if (i + 1 < messages.length) const SizedBox(height: 10),
+      ],
+    ];
+
     return ColoredBox(
-      color: Colors.white,
+      color: c.bg,
       child: LayoutBuilder(
         builder: (context, constraints) {
           if (!constraints.hasBoundedHeight) {
@@ -235,68 +635,18 @@ class _ConversationListView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 header,
-                if (conversations.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 48),
-                    child: Center(
-                      child: Text(
-                        '메시지 없음',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: palette.ink2),
-                      ),
-                    ),
-                  )
-                else
-                  for (var i = 0; i < conversations.length; i++) ...[
-                    _ConversationRow(
-                      key: ValueKey('conv-${conversations[i].senderPhone}'),
-                      conversation: conversations[i],
-                      now: now,
-                      palette: palette,
-                      onTap: () => onSelectConversation(conversations[i]),
-                    ),
-                    if (i + 1 < conversations.length)
-                      Divider(height: 1, indent: 78, color: palette.divider),
-                  ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+                ),
               ],
             );
           }
-
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               header,
-              Expanded(
-                child: conversations.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: EdgeInsets.only(bottom: bottomClearance),
-                          child: Text(
-                            '메시지 없음',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w400,
-                              color: palette.ink2,
-                            ),
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: EdgeInsets.only(bottom: bottomClearance),
-                        itemCount: conversations.length,
-                        separatorBuilder: (_, _) =>
-                            Divider(height: 1, indent: 78, color: palette.divider),
-                        itemBuilder: (context, index) {
-                          final conv = conversations[index];
-                          return _ConversationRow(
-                            key: ValueKey('conv-${conv.senderPhone}'),
-                            conversation: conv,
-                            now: now,
-                            palette: palette,
-                            onTap: () => onSelectConversation(conv),
-                          );
-                        },
-                      ),
-              ),
+              Expanded(child: ListView(padding: EdgeInsets.fromLTRB(16, 12, 16, bottom), children: children)),
             ],
           );
         },
@@ -305,433 +655,8 @@ class _ConversationListView extends StatelessWidget {
   }
 }
 
-class _ConversationRow extends StatelessWidget {
-  final SmsConversation conversation;
-  final DateTime now;
-  final SmsPalette palette;
-  final VoidCallback onTap;
-
-  const _ConversationRow({
-    super.key,
-    required this.conversation,
-    required this.now,
-    required this.palette,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final hasDanger = conversation.hasDanger;
-    final hasCaution =
-        !hasDanger &&
-        (conversation.lastMessage.isCaution || conversation.messages.any((m) => m.isCaution));
-    final whenText = formatSmsListWhen(conversation.lastMessage.at, now);
-    final riskLabel = hasDanger ? ', 위험' : (hasCaution ? ', 주의' : '');
-
-    return Semantics(
-      button: true,
-      label: '${conversation.displaySender}$riskLabel, $whenText, ${conversation.lastMessage.body}',
-      onTap: onTap,
-      excludeSemantics: true,
-      child: InkWell(
-        splashFactory: NoSplash.splashFactory,
-        splashColor: Colors.transparent,
-        highlightColor: const Color(0x0D000000),
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 72),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                _SmsAvatar(name: conversation.senderName, size: 44, palette: palette),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Wrap(
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 6,
-                              runSpacing: 2,
-                              children: [
-                                Text(
-                                  conversation.displaySender,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 16.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: palette.ink,
-                                  ),
-                                ),
-                                if (hasDanger || hasCaution)
-                                  _RiskBadge(danger: hasDanger, palette: palette),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 120),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    whenText,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.right,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w400,
-                                      color: palette.ink2,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 2),
-                                ExcludeSemantics(
-                                  child: Icon(
-                                    Icons.chevron_right_rounded,
-                                    size: 18,
-                                    color: palette.ink2,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        conversation.lastMessage.body,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          height: 1.35,
-                          color: palette.ink2,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RiskBadge extends StatelessWidget {
-  final bool danger;
-  final SmsPalette palette;
-
-  const _RiskBadge({required this.danger, required this.palette});
-
-  @override
-  Widget build(BuildContext context) {
-    final fg = danger ? palette.redText : palette.amber;
-    final bg = danger ? palette.redSoft : palette.amberSoft;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(99),
-        border: palette.highContrast ? Border.all(color: fg, width: 1) : null,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.warning_amber_rounded, size: 13, color: fg),
-          const SizedBox(width: 3),
-          Text(
-            danger ? '위험' : '주의',
-            style: TextStyle(fontSize: 11.8, fontWeight: FontWeight.w700, color: fg),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SmsAvatar extends StatelessWidget {
-  final String name;
-  final double size;
-  final SmsPalette palette;
-
-  const _SmsAvatar({required this.name, required this.size, required this.palette});
-
-  @override
-  Widget build(BuildContext context) {
-    final trimmed = name.trim();
-    return ExcludeSemantics(
-      child: Container(
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: palette.avatarBg,
-          shape: BoxShape.circle,
-          border: palette.highContrast
-              ? Border.all(color: const Color(0xFF1B1F24), width: 1.5)
-              : null,
-        ),
-        child: trimmed.isNotEmpty
-            ? Text(
-                trimmed.characters.first,
-                style: TextStyle(
-                  fontSize: size * 0.39,
-                  fontWeight: FontWeight.w600,
-                  color: palette.avatarFg,
-                ),
-              )
-            : Icon(Icons.person_rounded, size: size * 0.55, color: palette.avatarFg),
-      ),
-    );
-  }
-}
-
-class _ConversationThreadView extends StatelessWidget {
-  final SmsConversation conversation;
-  final DateTime now;
-  final SmsPalette palette;
-  final VoidCallback onBack;
-  final void Function(SmsMessage message, String url) onOpenBlockedLink;
-  final ValueChanged<String>? onTapPhone;
-  final VoidCallback? onCallGuardian;
-
-  const _ConversationThreadView({
-    required this.conversation,
-    required this.now,
-    required this.palette,
-    required this.onBack,
-    required this.onOpenBlockedLink,
-    this.onTapPhone,
-    this.onCallGuardian,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final sorted = sortSmsMessagesChronological(conversation.messages);
-    final messages = sorted.isNotEmpty
-        ? sorted
-        : (conversation.lastMessage.body.isNotEmpty ? [conversation.lastMessage] : const <SmsMessage>[]);
-    final bottomClearance = MediaQuery.paddingOf(context).bottom + 24;
-
-    final topBar = ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          decoration: BoxDecoration(
-            color: palette.navBg,
-            border: Border(
-              bottom: BorderSide(
-                color: palette.navBorder,
-                width: palette.highContrast ? 1.5 : 0.8,
-              ),
-            ),
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 68),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  _NavBackButton(
-                    key: const ValueKey('conversation-back-button'),
-                    color: palette.blue,
-                    onTap: onBack,
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _SmsAvatar(
-                          name: conversation.senderName,
-                          size: 40,
-                          palette: palette,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          conversation.displaySender,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: palette.ink,
-                          ),
-                        ),
-                        if (conversation.senderName.trim().isNotEmpty &&
-                            conversation.senderPhone.trim().isNotEmpty)
-                          Text(
-                            conversation.senderPhone,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w400,
-                              color: palette.ink2,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  if (onTapPhone != null && conversation.senderPhone.trim().isNotEmpty)
-                    Tooltip(
-                      message: '전화',
-                      child: Semantics(
-                        button: true,
-                        label: '전화',
-                        onTap: () => onTapPhone!(conversation.senderPhone),
-                        excludeSemantics: true,
-                        child: InkWell(
-                          key: const ValueKey('conversation-call-button'),
-                          splashFactory: NoSplash.splashFactory,
-                          splashColor: Colors.transparent,
-                          highlightColor: const Color(0x14000000),
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () => onTapPhone!(conversation.senderPhone),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minWidth: 57, minHeight: 57),
-                            child: Center(
-                              child: Icon(Icons.phone_outlined, size: 24, color: palette.blue),
-                            ),
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    const SizedBox(width: 57, height: 57),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-
-    Widget buildMessageItem(int i) {
-      final msg = messages[i];
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (shouldShowThreadTimestamp(messages, i))
-            Padding(
-              padding: EdgeInsets.only(top: i == 0 ? 4 : 14, bottom: 10),
-              child: Text(
-                formatSmsThreadWhen(msg.at, now),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: palette.ink2,
-                ),
-              ),
-            ),
-          SmsBubble(
-            key: ValueKey('sms-${msg.id}'),
-            message: msg,
-            now: now,
-            onTapLink: (url) => onOpenBlockedLink(msg, url),
-            onTapPhone: onTapPhone,
-            onCallGuardian: onCallGuardian,
-          ),
-          if (i + 1 < messages.length) const SizedBox(height: 8),
-        ],
-      );
-    }
-
-    return ColoredBox(
-      color: palette.threadBg,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (!constraints.hasBoundedHeight) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                topBar,
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < messages.length; i++) buildMessageItem(i),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          }
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              topBar,
-              Expanded(
-                child: ListView.builder(
-                  padding: EdgeInsets.fromLTRB(18, 12, 18, bottomClearance),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) => buildMessageItem(index),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _NavBackButton extends StatelessWidget {
-  final Color color;
-  final VoidCallback onTap;
-
-  const _NavBackButton({super.key, required this.color, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: '뒤로',
-      child: Semantics(
-        button: true,
-        label: '뒤로',
-        onTap: onTap,
-        excludeSemantics: true,
-        child: InkWell(
-          splashFactory: NoSplash.splashFactory,
-          splashColor: Colors.transparent,
-          highlightColor: const Color(0x14000000),
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 57, minHeight: 57),
-            child: Center(
-              child: Icon(Icons.chevron_left_rounded, size: 32, color: color),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 위험 문자의 링크를 눌렀을 때 뜨는 차단 화면 (기획서 5.2, 7.3).
-/// 어떤 경우에도 외부 브라우저로 열지 않고 "이 링크를 열지 않았어요"와 이유를 보여 줍니다.
+/// 위험 문자의 링크를 눌렀을 때 뜨는 차단 화면 (기획서 5.2, 7.3, Figma 1단계 "핑거벨 · 링크 보호").
+/// 어떤 경우에도 외부 브라우저로 열지 않습니다. [왜 위험한지 다시 보기]로 차단한 주소와 이유를 펼칩니다.
 class BlockedLinkView extends StatefulWidget {
   final String url;
   final SmsMessage message;
@@ -754,6 +679,7 @@ class BlockedLinkView extends StatefulWidget {
 
 class _BlockedLinkViewState extends State<BlockedLinkView> {
   final _focus = FocusNode();
+  bool _why = false;
 
   @override
   void initState() {
@@ -771,76 +697,15 @@ class _BlockedLinkViewState extends State<BlockedLinkView> {
 
   @override
   Widget build(BuildContext context) {
-    final highContrast = context.fb.cardBorder != null;
-    final palette = SmsPalette.of(highContrast: highContrast);
+    final c = context.fb;
     final reasonTitle = widget.message.explanation.isNotEmpty
         ? widget.message.explanation
         : '사기 사이트나 악성 앱 설치로 이어질 수 있는 위험한 링크예요.';
     final reasons = widget.message.reasons.isNotEmpty
         ? widget.message.reasons
         : const ['문자 속 인터넷 주소는 공식 기관 주소가 아닐 수 있어요'];
-    final bottomClearance = MediaQuery.paddingOf(context).bottom + 28;
+    final bottom = MediaQuery.paddingOf(context).bottom + 28;
 
-    final topBar = Container(
-      decoration: BoxDecoration(
-        color: palette.navBg,
-        border: Border(
-          bottom: BorderSide(
-            color: palette.navBorder,
-            width: palette.highContrast ? 1.5 : 0.8,
-          ),
-        ),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 57),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          child: Row(
-            children: [
-              _NavBackButton(color: palette.blue, onTap: widget.onBack),
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    '링크 차단 안내',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: palette.ink),
-                  ),
-                ),
-              ),
-              if (widget.showClose)
-                Tooltip(
-                  message: '닫기',
-                  child: Semantics(
-                    button: true,
-                    label: '닫기',
-                    onTap: () => Navigator.of(context).maybePop(),
-                    excludeSemantics: true,
-                    child: InkWell(
-                      splashFactory: NoSplash.splashFactory,
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => Navigator.of(context).maybePop(),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: 57, minHeight: 57),
-                        child: Center(
-                          child: Icon(Icons.close_rounded, size: 22, color: palette.ink2),
-                        ),
-                      ),
-                    ),
-                  ),
-                )
-              else
-                const SizedBox(width: 57, height: 57),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    // Figma S1-03 "위험한 링크를 막았어요": 문자 앱 안에 뜨는 핑거벨 보호 화면.
-    final c = context.fb;
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -848,111 +713,83 @@ class _BlockedLinkViewState extends State<BlockedLinkView> {
           children: [
             ExcludeSemantics(child: Icon(Icons.verified_user_outlined, size: 16, color: c.blue)),
             const SizedBox(width: 6),
-            Flexible(
+            Expanded(
               child: Text('핑거벨 · 링크 보호', style: TextStyle(fontSize: 13.2, fontWeight: FontWeight.w700, color: c.blueStrong)),
             ),
+            if (widget.showClose)
+              _IconAction(icon: Icons.close_rounded, label: '닫기', onTap: () => Navigator.of(context).maybePop()),
           ],
         ),
         Focus(
           focusNode: _focus,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 20),
+            padding: const EdgeInsets.symmetric(vertical: 36),
             child: Column(
               children: [
                 ExcludeSemantics(
                   child: Container(
-                    width: 96,
-                    height: 96,
+                    width: 120,
+                    height: 120,
                     decoration: BoxDecoration(
                       color: Colors.white,
                       shape: BoxShape.circle,
-                      border: Border.all(color: c.cardBorder ?? c.red.withValues(alpha: .35), width: 2),
+                      border: c.cardBorder != null ? Border.all(color: c.cardBorder!, width: 2) : null,
                     ),
-                    child: Icon(Icons.gpp_bad_outlined, size: 46, color: c.redStrong),
+                    child: Icon(Icons.gpp_bad_outlined, size: 58, color: c.blue),
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 24),
                 Semantics(
                   liveRegion: true,
                   child: Text(
                     '위험한 링크를 막았어요',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -.6, color: c.ink),
+                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, height: 1.35, letterSpacing: -.6, color: c.ink),
                   ),
                 ),
-                const SizedBox(height: 10),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 304),
-                  child: Text(
-                    '외부로 열지 않고 안전하게 막았어요.\n개인정보를 입력하지 마세요.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 15, height: 1.55, color: c.ink2),
-                  ),
+                const SizedBox(height: 12),
+                Text(
+                  '개인정보를 입력하지 마세요.\n공식 금융기관에 직접 확인해요.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 16, height: 1.55, color: c.ink2),
                 ),
               ],
             ),
           ),
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: c.cardBorder ?? c.line, width: c.cardBorder != null ? 1.5 : 1),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('차단한 주소', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.muted)),
-              const SizedBox(height: 4),
-              Text(
-                widget.url,
-                style: TextStyle(fontSize: 13.6, fontWeight: FontWeight.w700, color: c.ink),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: c.cardBorder ?? c.line, width: c.cardBorder != null ? 1.5 : 1),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('왜 위험할까요?', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: c.ink)),
-              const SizedBox(height: 6),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(
-                    label: '위험 경고',
-                    child: Icon(Icons.warning_amber_rounded, size: 19, color: c.redStrong),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      reasonTitle,
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1.45, color: c.redStrong),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              for (final reason in reasons)
-                BulletText(
-                  reason,
-                  style: TextStyle(fontSize: 13.4, height: 1.6, color: c.ink2),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
         FbButton('안전하게 닫기', onPressed: widget.onBack),
-        const SizedBox(height: 10),
+        const SizedBox(height: 4),
+        FbTextButton('왜 위험한지 다시 보기', color: c.blue, fontSize: 15.5, onPressed: () => setState(() => _why = !_why)),
+        if (_why) ...[
+          const SizedBox(height: 8),
+          FbCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('차단한 주소', style: FbText.small(c)),
+                Text(widget.url, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.ink)),
+                const SizedBox(height: 12),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(label: '위험 경고', child: Icon(Icons.warning_amber_rounded, size: 19, color: c.redStrong)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        reasonTitle,
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1.45, color: c.redStrong),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                for (final r in reasons) BulletText(r, style: TextStyle(fontSize: 13.4, height: 1.6, color: c.ink2)),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
         FraudHelpButton(onCallGuardian: widget.onCallGuardian),
       ],
     );
@@ -962,30 +799,11 @@ class _BlockedLinkViewState extends State<BlockedLinkView> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           if (!constraints.hasBoundedHeight) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                topBar,
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-                  child: body,
-                ),
-              ],
-            );
+            return Padding(padding: const EdgeInsets.fromLTRB(20, 16, 20, 28), child: body);
           }
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              topBar,
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(20, 16, 20, bottomClearance),
-                  child: body,
-                ),
-              ),
-            ],
+          // AnimatedSwitcher는 느슨한 제약을 주므로 화면 전체를 분홍으로 채우도록 크기를 고정합니다.
+          return SizedBox.expand(
+            child: SingleChildScrollView(padding: EdgeInsets.fromLTRB(20, 16, 20, bottom), child: body),
           );
         },
       ),

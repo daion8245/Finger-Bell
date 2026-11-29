@@ -29,6 +29,9 @@ abstract final class FbIcons {
   static const text = Icons.text_fields_rounded;
   static const contrast = Icons.contrast_rounded;
   static const wallet = Icons.account_balance_wallet_outlined;
+  static const bank = Icons.account_balance_outlined;
+  static const history = Icons.history_rounded;
+  static const info = Icons.info_outline_rounded;
   static const chart = Icons.bar_chart_rounded;
   static const moon = Icons.bedtime_outlined;
   static const cloud = Icons.cloud_outlined;

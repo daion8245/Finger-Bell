@@ -97,6 +97,19 @@ Future<(FakeFamilyRepository, FamilyCubit, ShellCubit)> _pumpStage7App(
 Finder _semanticsButton(String label) =>
     find.byWidgetPredicate((w) => w is Semantics && w.properties.label == label, description: 'Semantics("$label")');
 
+/// 설정 › 쉬운 화면 토글을 누르고 홈으로 돌아갑니다.
+Future<void> _toggleEasyMode(WidgetTester tester, ShellCubit shell) async {
+  shell.switchTab(AppTab.settings);
+  await _settle(tester);
+  final toggle = find.byWidgetPredicate((w) => w is FbToggle && w.label == '쉬운 화면');
+  await tester.ensureVisible(toggle);
+  await _settle(tester);
+  await tester.tap(toggle);
+  await _settle(tester);
+  shell.switchTab(AppTab.home);
+  await _settle(tester);
+}
+
 void main() {
   testWidgets('senior first launch asks before switching to easy mode and saves choice', (tester) async {
     final store = MemoryPrefsStore();
@@ -121,14 +134,13 @@ void main() {
     expect(find.text('쉬운 화면으로 볼까요?'), findsNothing);
   });
 
-  testWidgets('top toggle switches easy mode for all personas, persists across restart, and keeps easy home layout', (tester) async {
+  testWidgets('settings toggle switches easy mode for all personas, persists across restart, and keeps easy home layout', (tester) async {
     final store = MemoryPrefsStore();
     final opened = <Uri>[];
     final (_, _, shell) = await _pumpStage7App(tester, store: store, openedLinks: opened);
 
-    // 홈 상단 토글로 한 번에 쉬운 화면을 켭니다.
-    await tester.tap(find.byKey(const ValueKey('easy-mode-top-toggle')));
-    await _settle(tester);
+    // 설정 › 쉬운 화면 토글로 켭니다 (시안의 홈에는 토글이 없습니다).
+    await _toggleEasyMode(tester, shell);
     expect(shell.state.prefs.easyMode, isTrue);
 
     // 쉬운 화면 홈: 기존 [송금] [결제] [조회] [SOS] 유지 + [보호자에게 전화] + 최근 거래·대출 없음.
@@ -171,8 +183,7 @@ void main() {
     expect(opened.last, Uri.parse('fingerbell://call/dial?peer=guardian'));
 
     // 다시 토글해 일반 화면으로 돌아옵니다.
-    await tester.tap(find.byKey(const ValueKey('easy-mode-top-toggle')));
-    await _settle(tester);
+    await _toggleEasyMode(tester, restarted);
     expect(restarted.state.prefs.easyMode, isFalse);
     expect(find.text('최근 거래'), findsOneWidget);
   });
@@ -197,8 +208,10 @@ void main() {
     expect(opened, [Uri.parse('fingerbell://call/dial?peer=guardian')]);
   });
 
-  testWidgets('SOS button can freeze via single tap confirmation dialog', (tester) async {
-    final (repo, _, _) = await _pumpStage7App(tester);
+  testWidgets('SOS button in settings can freeze via single tap confirmation dialog', (tester) async {
+    final (repo, _, shell) = await _pumpStage7App(tester);
+    shell.switchTab(AppTab.settings);
+    await _settle(tester);
 
     await tester.ensureVisible(find.text('계좌 동결'));
     await _settle(tester);
@@ -225,10 +238,14 @@ void main() {
     await _settle(tester);
 
     // 소리·진동 설정을 끌 수 있습니다.
+    await tester.ensureVisible(find.byWidgetPredicate((w) => w is FbToggle && w.label == '경고음'));
+    await _settle(tester);
     await tester.tap(find.byWidgetPredicate((w) => w is FbToggle && w.label == '경고음'));
     await _settle(tester);
     expect(shell.state.prefs.sound, isFalse);
 
+    await tester.ensureVisible(find.byWidgetPredicate((w) => w is FbToggle && w.label == '진동'));
+    await _settle(tester);
     await tester.tap(find.byWidgetPredicate((w) => w is FbToggle && w.label == '진동'));
     await _settle(tester);
     expect(shell.state.prefs.haptics, isFalse);
@@ -252,7 +269,8 @@ void main() {
     await tester.tap(find.text('다음'));
     await _settle(tester);
     expect(find.text('3 / 3'), findsOneWidget);
-    expect(find.text('SOS 계좌 동결'), findsOneWidget);
+    // 설정 화면에도 같은 제목의 SOS 카드가 있어 안내 시트 안에서 찾습니다.
+    expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('SOS 계좌 동결')), findsOneWidget);
 
     await tester.tap(find.byTooltip('닫기'));
     await _settle(tester);
@@ -355,7 +373,7 @@ void main() {
     );
     await _settle(tester);
     expect(tester.takeException(), isNull);
-    expect(find.text('거래 보류 중'), findsOneWidget);
+    expect(find.textContaining('보류했어요'), findsOneWidget);
   });
 
   testWidgets('easy home keeps banking actions and SOS inside viewport even with caution mode and multiple holds', (tester) async {
@@ -387,7 +405,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('easy-status-summary')));
     await _settle(tester);
     expect(find.text('보호 상태 확인'), findsOneWidget);
-    expect(find.text('거래 보류 중'), findsNWidgets(2));
+    expect(find.textContaining('보류했어요'), findsNWidgets(2));
     expect(find.text('주의 모드가 켜졌어요'), findsOneWidget);
   });
 
@@ -485,7 +503,7 @@ void main() {
       snapshot: demoSnapshotJson(seniorCautionMode: true),
       feedback: DeviceFeedback(),
     );
-    final ctx = tester.element(find.text('송금'));
+    final ctx = tester.element(find.text('최근 거래'));
     unawaited(openLoanSheet(ctx, 'senior', cardReadDelay: Duration.zero));
     await _settle(tester);
     for (var i = 0; i < 3; i++) {
@@ -511,9 +529,12 @@ void main() {
     final semantics = tester.ensureSemantics();
 
     final (_, _, shell) = await _pumpStage7App(tester);
+    shell.switchTab(AppTab.bank);
+    await _settle(tester);
     for (final finder in [
       _semanticsButton('알림 확인'),
-      _semanticsButton('잔액 숨기기'),
+      _semanticsButton('금액숨김'),
+      _semanticsButton('송금'),
     ]) {
       expect(
         tester.getSemantics(finder).getSemanticsData().hasAction(SemanticsAction.tap),

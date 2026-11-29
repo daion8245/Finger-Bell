@@ -231,13 +231,11 @@ void main() {
     await tester.tap(find.text('전화'));
     await _settle(tester);
     expect(opened.last, Uri.parse('fingerbell://call/dial?peer=guardian'));
-    shell.switchTab(AppTab.home);
+    shell.switchTab(AppTab.bank);
     await _settle(tester);
 
-    // 3. 계좌 조회 -> 적금 만기 전 해지 -> [보호자에게 물어보기]
-    await tester.ensureVisible(find.text('조회'));
-    await tester.pump();
-    await tester.tap(find.text('조회'));
+    // 3. 은행 › 보유 총 자산(계좌 조회) -> 적금 만기 전 해지 -> [보호자에게 물어보기]
+    await tester.tap(find.textContaining('보유 총 자산'));
     await _settle(tester);
     await tester.ensureVisible(find.text('만기 전 해지'));
     await tester.pump();

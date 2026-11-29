@@ -4,80 +4,49 @@ import 'package:core_ui/core_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import 'alert_row.dart';
 import 'guardian_actions.dart';
 import 'incident_summary_sheet.dart';
 import 'request_card.dart';
 
-/// 보호자 홈: 기다리는 보류·승인 요청, 주의 모드 상태와 근거 요약, 내 계좌, 최근 알림, 위험 기록, 가족 상태.
+/// 보호자 홈 (Figma 4단계 "보호자 알림"): 보류 알림 카드, 승인 요청, 주의 모드 상태, 가족 상태.
+/// 지난 위험 기록은 기록 탭, 전체 알림은 알림 탭에 있습니다.
 class GuardianHomeView extends StatelessWidget {
   final FamilySnapshot data;
-
-  /// 보호자 본인 계좌 카드들 (잔액·송금·결제·최근 거래). 송금·결제 기능은 앱이 연결합니다.
-  final List<Widget> banking;
 
   /// 앱 안 통화로 가족에게 전화하기 콜백 (기획서 5.3, 5.8).
   final ValueChanged<Member>? onCallMember;
 
-  const GuardianHomeView({super.key, required this.data, this.banking = const [], this.onCallMember});
+  const GuardianHomeView({super.key, required this.data, this.onCallMember});
 
   @override
   Widget build(BuildContext context) {
+    final c = context.fb;
     final family = context.read<FamilyCubit>();
     final pending = data.pending();
-    final now = family.now();
-
-    final cautionCards = [
-      for (final m in data.members)
-        if (m.cautionMode)
-          _GuardianCautionCard(
-            key: ValueKey('caution-${m.id}'),
-            member: m,
-            incident: data.openIncidentFor(m.id),
-            now: family.now,
-            onCallMember: onCallMember,
-          ),
-    ];
-    final requests = [
-      for (final r in pending)
-        RequestCard(key: ValueKey(r.id), request: r, data: data, now: family.now, onCallMember: onCallMember),
-    ];
-    final alerts = FbCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ListHead(
-            '최근 알림',
-            action: '전체보기',
-            onAction: () => context.read<ShellCubit>().switchTab(AppTab.alerts),
-          ),
-          for (final a in data.alerts.take(5)) AlertRow(alert: a, data: data, now: now),
-          if (data.alerts.isEmpty) const EmptyText('아직 알림이 없어요'),
-        ],
-      ),
-    );
-    final historyCard = _IncidentHistoryCard(data: data, now: family.now, onCallMember: onCallMember);
-    final familyCard = FbCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const ListHead('가족'),
-          Text('오늘 차단 ${data.blockedToday}건 · AI 위험 판정 ${data.riskyTransfers}건', style: FbText.small(context.fb)),
-          for (final m in data.members) _FamilyRow(member: m, data: data, onCallMember: onCallMember),
-        ],
-      ),
-    );
-
     return FbView(
       children: [
-        Greeting(
-          pending.isEmpty ? '가족 모두 안전해요' : '확인할 요청이 ${pending.length}건 있어요',
-          sub: '${data.guardian.name}님',
-        ),
-        FbSplit(
-          main: [...cautionCards, ...requests, ...banking, if (banking.isEmpty) alerts],
-          side: [familyCard, if (banking.isNotEmpty) alerts, historyCard],
-          mobile: [...cautionCards, ...requests, ...banking, familyCard, alerts, historyCard],
+        const Greeting('보호자 알림'),
+        if (pending.isEmpty) Text('가족 모두 안전해요 · 확인할 요청이 없어요', style: FbText.hint(c)),
+        for (final r in pending)
+          RequestCard(key: ValueKey(r.id), request: r, data: data, now: family.now, onCallMember: onCallMember),
+        for (final m in data.members)
+          if (m.cautionMode)
+            _GuardianCautionCard(
+              key: ValueKey('caution-${m.id}'),
+              member: m,
+              incident: data.openIncidentFor(m.id),
+              now: family.now,
+              onCallMember: onCallMember,
+            ),
+        FbCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const ListHead('가족'),
+              Text('오늘 차단 ${data.blockedToday}건 · AI 위험 판정 ${data.riskyTransfers}건', style: FbText.small(c)),
+              for (final m in data.members) _FamilyRow(member: m, data: data, onCallMember: onCallMember),
+            ],
+          ),
         ),
       ],
     );
@@ -103,9 +72,8 @@ class _GuardianCautionCard extends StatelessWidget {
     final c = context.fb;
     final inc = incident;
     // Figma 주의 모드 카드: 노란 바탕 (보류·위험은 빨강, 주의 모드는 노랑).
-    return FbCard(
+    return FbAccentCard(
       color: c.warningSoft,
-      borderColor: c.warning,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -178,53 +146,6 @@ class _GuardianCautionCard extends StatelessWidget {
             variant: FbButtonVariant.white,
             onPressed: () => guardianRun(context, (f) => f.releaseCautionMode(member.id), '${member.relationLabel} 주의 모드를 해제했어요'),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _IncidentHistoryCard extends StatelessWidget {
-  final FamilySnapshot data;
-  final DateTime Function() now;
-  final ValueChanged<Member>? onCallMember;
-
-  const _IncidentHistoryCard({required this.data, required this.now, this.onCallMember});
-
-  @override
-  Widget build(BuildContext context) {
-    final closed = data.closedIncidents;
-    final current = now();
-    final shell = context.read<ShellCubit>();
-    return FbCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ListHead(
-            '위험 기록',
-            action: '전체보기',
-            onAction: () {
-              shell.setAlertFilter('incidents');
-              shell.switchTab(AppTab.alerts);
-            },
-          ),
-          if (closed.isEmpty)
-            const EmptyText('지난 위험 기록이 없어요')
-          else
-            for (final inc in closed.take(3))
-              IncidentHistoryRow(
-                incident: inc,
-                data: data,
-                now: current,
-                onTap: () => openIncidentSummarySheet(
-                  context,
-                  incidentId: inc.id,
-                  initialIncident: inc,
-                  member: data.memberOrNull(inc.memberId),
-                  now: now,
-                  onCallMember: onCallMember,
-                ),
-              ),
         ],
       ),
     );

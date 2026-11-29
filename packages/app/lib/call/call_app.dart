@@ -1190,7 +1190,9 @@ class _CallScreenPage extends StatelessWidget {
       value: SystemUiOverlayStyle.light,
       child: Scaffold(
         backgroundColor: darkBg,
+        // 경고(빨강)·통화 종료(흰색) 화면이 상태 표시줄까지 채우도록 위쪽 여백은 CallSheet가 직접 둡니다.
         body: SafeArea(
+          top: false,
           child: CallSheet(
             localParticipantId: localParticipantId,
             callerId: callerId,

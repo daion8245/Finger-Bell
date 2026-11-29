@@ -68,3 +68,17 @@ class ThousandsFormatter extends TextInputFormatter {
 
 /// 잔액 숨기기를 켰으면 금액 대신 점을 보여 줍니다.
 String wonOrHidden(int n, {required bool hidden}) => hidden ? '••••••원' : won(n);
+
+/// "2027년 4월 18일" (기기 시간대).
+String formatDate(DateTime dt) {
+  final local = dt.toLocal();
+  return '${local.year}년 ${local.month}월 ${local.day}일';
+}
+
+/// 받침에 맞춰 조사를 붙입니다. josa('어머니', '과', '와') → "어머니와", josa('송금', '을', '를') → "송금을".
+String josa(String word, String withBatchim, String withoutBatchim) {
+  if (word.isEmpty) return word;
+  final code = word.codeUnitAt(word.length - 1);
+  final hangul = code >= 0xAC00 && code <= 0xD7A3;
+  return '$word${hangul && (code - 0xAC00) % 28 != 0 ? withBatchim : withoutBatchim}';
+}

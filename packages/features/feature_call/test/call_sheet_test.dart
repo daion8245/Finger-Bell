@@ -126,7 +126,7 @@ void main() {
     await settle(tester);
     expect(find.text('03:12'), findsOneWidget);
 
-    await tester.tap(find.text('소리 끔'));
+    await tester.tap(find.text('음소거'));
     await tester.pump();
     expect(rtc.muted, isTrue);
 
@@ -134,7 +134,7 @@ void main() {
     await tester.pump();
     expect(rtc.speakerphoneEnabled, isTrue);
 
-    await tester.tap(find.text('소리 끔'));
+    await tester.tap(find.text('음소거'));
     await tester.pump();
     expect(rtc.muted, isFalse);
   });
@@ -329,7 +329,7 @@ void main() {
 
     expect(find.text('00:00'), findsOneWidget);
     expect(find.text(rtcFailedText), findsOneWidget);
-    await tester.tap(find.text('종료'));
+    await tester.tap(find.text('통화 종료'));
     await settle(tester);
     expect(repo.calls, contains('endCall:$callId'));
     expect(find.text('통화 종료'), findsOneWidget);
@@ -352,7 +352,7 @@ void main() {
     final firstCallId = family.state.data.activeCall!.id;
 
     // 1. 종료 버튼을 누르면 서버 통화 세션을 종료하고 "통화 종료"를 표시합니다.
-    await tester.tap(find.text('종료'));
+    await tester.tap(find.text('통화 종료'));
     await settle(tester);
     expect(repo.calls, contains('endCall:$firstCallId'));
     expect(find.text('통화 종료'), findsOneWidget);
@@ -631,7 +631,7 @@ void main() {
     await settle(tester);
     expect(find.byType(CallSheet), findsOneWidget);
 
-    await tester.tap(find.text('종료'));
+    await tester.tap(find.text('통화 종료'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('통화 종료'), findsOneWidget);
     expect(find.byType(CallSheet), findsOneWidget);

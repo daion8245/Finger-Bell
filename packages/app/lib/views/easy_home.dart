@@ -7,68 +7,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../app_links.dart';
 import 'member_widgets.dart';
 
-/// 홈 상단에 놓는 쉬운 화면 토글 (메인 화면에서 1터치로 켜고 끕니다: 기획서 7.1 Ⅰ-②, Ⅰ-③).
-class EasyModeTopBar extends StatelessWidget {
-  const EasyModeTopBar({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.fb;
-    final easyMode = context.select((ShellCubit s) => s.state.prefs.easyMode);
-    return Material(
-      color: c.card,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        key: const ValueKey('easy-mode-top-toggle'),
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => context.read<ShellCubit>().setEasyMode(!easyMode),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 57),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: c.cardBorder != null ? Border.all(color: c.cardBorder!, width: 2) : Border.all(color: c.line),
-          ),
-          child: Row(
-            children: [
-              ExcludeSemantics(
-                child: Icon(
-                  Icons.accessibility_new_rounded,
-                  size: 21,
-                  color: easyMode ? c.blueStrong : c.ink2,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '쉬운 화면',
-                      style: TextStyle(fontSize: 15.2, fontWeight: FontWeight.w800, color: c.ink),
-                    ),
-                    Text(
-                      easyMode ? '큰 버튼으로 꼭 필요한 메뉴만 보여요' : '누르면 쉬운 화면으로 바뀌어요',
-                      style: FbText.small(c),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              FbToggle(
-                value: easyMode,
-                label: '쉬운 화면',
-                onChanged: (v) => context.read<ShellCubit>().setEasyMode(v),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// 어르신에게 처음 실행 때 한 번 묻는 쉬운 화면 안내 카드 (기획서 7.1 Ⅰ-③).
 class EasyModePromptCard extends StatelessWidget {
   const EasyModePromptCard({super.key});
@@ -99,7 +37,7 @@ class EasyModePromptCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              '큰 버튼과 꼭 필요한 메뉴만 한눈에 모아 보여 드려요. 위쪽 스위치로 언제든 바꿀 수 있어요.',
+              '큰 버튼과 꼭 필요한 메뉴만 한눈에 모아 보여 드려요. 설정에서 언제든 바꿀 수 있어요.',
               style: TextStyle(fontSize: 13.8, height: 1.5, color: c.ink2),
             ),
             const SizedBox(height: 14),

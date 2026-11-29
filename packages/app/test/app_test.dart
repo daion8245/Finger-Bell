@@ -54,17 +54,40 @@ Future<void> settle(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('mobile layout shows the senior home with bottom navigation', (tester) async {
-    await pumpApp(tester, size: const Size(400, 860));
-    expect(find.text('안녕하세요, 김순자님'), findsOneWidget);
+  testWidgets('mobile layout shows the senior home with Figma bottom navigation (홈 · 은행 · 설정)', (tester) async {
+    final (_, shell) = await pumpApp(tester, size: const Size(400, 860));
+    expect(find.text('핑거벨 입출금 통장 · 현재 잔액'), findsOneWidget);
     expect(find.text('2,350,000원'), findsOneWidget);
-    expect(find.text('계좌 동결'), findsOneWidget);
-    expect(find.text('안심'), findsOneWidget); // 하단 메뉴
-    // 어르신도 송금·결제·조회를 모두 씁니다
+    expect(find.text('최근 거래'), findsOneWidget);
+    for (final label in ['홈', '은행', '설정']) {
+      expect(find.text(label), findsOneWidget); // 하단 메뉴
+    }
+    expect(find.text('안심'), findsNothing);
+    expect(find.text('어르신'), findsNothing); // 사용자 전환은 설정으로 옮겼습니다
+    expect(find.text('바로 시연해 보기'), findsNothing); // 설정 탭 전용
+
+    // 은행 탭: 송금·결제, 적금 [상세], 대출 [조회]
+    await tester.tap(find.text('은행'));
+    await settle(tester);
+    expect(shell.state.tab, AppTab.bank);
     expect(find.text('송금'), findsOneWidget);
     expect(find.text('결제'), findsOneWidget);
+    expect(find.text('상세'), findsOneWidget);
     expect(find.text('조회'), findsOneWidget);
-    expect(find.text('바로 시연해 보기'), findsNothing); // 설정 탭 전용
+    expect(find.text('가상 은행 · 실제 금융거래는 없어요'), findsOneWidget);
+
+    // 최근 거래내역 > 거래 내역 (메뉴는 은행이 켜진 채로)
+    await tester.ensureVisible(find.text('최근 거래내역'));
+    await tester.tap(find.text('최근 거래내역'));
+    await settle(tester);
+    expect(shell.state.tab, AppTab.history);
+    expect(find.text('거래 내역'), findsOneWidget);
+
+    // SOS 계좌 동결과 보호자는 설정에 있습니다
+    await tester.tap(find.text('설정'));
+    await settle(tester);
+    expect(find.text('계좌 동결'), findsOneWidget);
+    expect(find.text('어르신'), findsOneWidget);
   });
 
   testWidgets('switching to the guardian shows the approval request', (tester) async {
@@ -74,13 +97,19 @@ void main() {
       snapshot: demoSnapshotJson(requests: [pendingTransferJson()]),
     );
     expect(find.textContaining('보호자 확인 대기 중', findRichText: true), findsOneWidget); // 어르신 화면 배너
-    expect(find.text('거래 보류 중'), findsOneWidget);
-    expect(find.text('취소'), findsOneWidget);
-    await tester.tap(find.text('보호자').first);
+    expect(find.text('30분 동안 송금을 보류했어요'), findsOneWidget);
+    expect(find.text('송금 취소하기(되돌리기)'), findsOneWidget);
+    // 배너의 [보호자 화면]으로 보호자 홈(보호자 알림)으로 갑니다.
+    await tester.tap(find.text('보호자 화면'));
     await settle(tester);
     expect(shell.state.persona, Persona.guardian);
-    expect(find.text('확인할 요청이 1건 있어요'), findsOneWidget);
-    expect(find.text('AI 위험도 79점 · 위험'), findsOneWidget);
+    expect(find.text('보호자 알림'), findsOneWidget);
+    expect(find.text('어머니 이정민님께 송금 시도가 보류됐어요'), findsOneWidget);
+    // 해제·연장은 근거 화면에서 합니다.
+    expect(find.text('해제'), findsNothing);
+    await tester.tap(find.text('근거 보기'));
+    await settle(tester);
+    expect(find.text('위험 근거'), findsOneWidget);
     expect(find.text('해제'), findsOneWidget);
     expect(find.text('연장'), findsOneWidget);
   });
@@ -95,13 +124,13 @@ void main() {
     final sub = shell.feedback.listen((f) => messages.add(f.message));
     addTearDown(sub.cancel);
 
-    expect(find.text('거래 보류 중'), findsOneWidget);
-    await tester.ensureVisible(find.text('취소'));
+    expect(find.text('30분 동안 송금을 보류했어요'), findsOneWidget);
+    await tester.ensureVisible(find.text('송금 취소하기(되돌리기)'));
     await tester.pump();
-    await tester.tap(find.text('취소'));
+    await tester.tap(find.text('송금 취소하기(되돌리기)'));
     await settle(tester);
     expect(repo.calls, contains('cancel:req-1:senior'));
-    expect(find.text('거래 보류 중'), findsNothing);
+    expect(find.text('30분 동안 송금을 보류했어요'), findsNothing);
     expect(messages, contains('보류 중인 거래를 취소했어요'));
   });
 
@@ -168,25 +197,33 @@ void main() {
     expect(messages.last, '처리하지 못했어요 · 계좌가 동결되어 보내지 못했어요.');
   });
 
-  testWidgets('guardian banks from their own account like everyone else', (tester) async {
+  testWidgets('guardian has Figma menus (홈 · 기록 · 알림 · 설정) and banks from settings › 내 계좌', (tester) async {
     final (_, shell) = await pumpApp(tester, size: const Size(400, 860));
     shell.goto(Persona.guardian, AppTab.home);
     await settle(tester);
+    expect(find.text('보호자 알림'), findsOneWidget);
+    expect(find.textContaining('가족 모두 안전해요'), findsOneWidget); // 가족 보호 기능은 그대로
+    for (final label in ['홈', '기록', '알림', '설정']) {
+      expect(find.text(label), findsOneWidget);
+    }
+
+    await tester.tap(find.text('기록'));
+    await settle(tester);
+    expect(find.text('위험 기록'), findsOneWidget);
+
+    await tester.tap(find.text('알림'));
+    await settle(tester);
+    expect(find.text('가족 알림'), findsOneWidget);
+
+    await tester.tap(find.text('설정'));
+    await settle(tester);
+    await tester.tap(find.text('내 계좌'));
+    await settle(tester);
+    expect(shell.state.tab, AppTab.bank);
     expect(find.text('핑거벨 주거래 통장'), findsOneWidget);
     expect(find.text('3,480,000원'), findsOneWidget);
     expect(find.text('송금'), findsOneWidget);
     expect(find.text('결제'), findsOneWidget);
-    expect(find.text('가족 모두 안전해요'), findsOneWidget); // 가족 보호 기능은 그대로
-    expect(find.text('알림'), findsOneWidget); // 하단 메뉴: 홈 · 내역 · 알림 · 관리 · 설정
-
-    shell.switchTab(AppTab.history);
-    await settle(tester);
-    expect(find.text('거래 내역'), findsOneWidget);
-    expect(find.text('김순자님께 송금'), findsOneWidget);
-
-    shell.switchTab(AppTab.alerts);
-    await settle(tester);
-    expect(find.text('가족 알림'), findsOneWidget);
   });
 
   testWidgets('child home shows the school mode and spending rail', (tester) async {
@@ -211,7 +248,10 @@ void main() {
     shell.switchTab(AppTab.settings);
     await settle(tester);
     expect(find.text('고대비 모드'), findsOneWidget);
-    await tester.tap(find.byWidgetPredicate((w) => w is FbToggle && w.label == '고대비 모드'));
+    final toggle = find.byWidgetPredicate((w) => w is FbToggle && w.label == '고대비 모드');
+    await tester.ensureVisible(toggle);
+    await tester.pump();
+    await tester.tap(toggle);
     await settle(tester);
     expect(shell.state.prefs.highContrast, isTrue);
     expect(find.text('바로 시연해 보기'), findsOneWidget);
@@ -337,7 +377,7 @@ void main() {
     repo.failNetwork = false;
     await tester.tap(find.text('다시 시도'));
     await settle(tester);
-    expect(find.text('안녕하세요, 김순자님'), findsOneWidget);
+    expect(find.text('최근 거래'), findsOneWidget);
   });
 
   testWidgets('foreground AppShell opens phone app on incoming call and stays quiet when paused', (tester) async {

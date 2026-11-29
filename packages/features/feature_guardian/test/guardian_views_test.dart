@@ -33,27 +33,33 @@ Future<(FakeFamilyRepository, FamilyCubit)> pump(WidgetTester tester, Widget Fun
 }
 
 void main() {
-  testWidgets('home shows the held transfer with AI risk reasons and release/extend buttons', (tester) async {
+  testWidgets('home shows the Figma hold alert; evidence sheet shows AI reasons and release/extend', (tester) async {
     final (repo, _) = await pump(
       tester,
       (d) => GuardianHomeView(data: d),
       snapshot: demoSnapshotJson(requests: [pendingTransferJson()]),
     );
-    expect(find.text('확인할 요청이 1건 있어요'), findsOneWidget);
-    expect(find.text('500,000원'), findsOneWidget);
-    expect(find.text('AI 위험도 79점 · 위험'), findsOneWidget);
-    expect(find.text('처음 보내는 계좌예요'), findsOneWidget);
-    expect(find.text('해제'), findsOneWidget);
-    expect(find.text('연장'), findsOneWidget);
+    expect(find.text('보호자 알림'), findsOneWidget);
+    expect(find.text('어머니 이정민님께 송금 시도가 보류됐어요'), findsOneWidget);
+    expect(find.text('이정민님께 송금 · 500,000원'), findsOneWidget);
+    expect(find.textContaining('먼저 어머니와 통화해 주세요.'), findsOneWidget);
+    expect(find.text('해제'), findsNothing);
 
+    await tester.tap(find.text('근거 보기'));
+    await tester.pumpAndSettle();
+    expect(find.text('위험 근거'), findsOneWidget);
+    expect(find.text('처음 보내는 계좌예요'), findsOneWidget);
     await tester.tap(find.text('연장'));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(repo.calls, contains('extend:req-1'));
 
+    await tester.tap(find.text('근거 보기'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('해제'));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('어떻게 할까요?'), findsOneWidget);
+    await tester.tap(find.text('보류 해제(바로 진행)'));
+    await tester.pumpAndSettle();
     expect(repo.calls, contains('decide:req-1:approve'));
   });
 
@@ -74,7 +80,7 @@ void main() {
 
   testWidgets('home says everyone is safe without requests', (tester) async {
     await pump(tester, (d) => GuardianHomeView(data: d));
-    expect(find.text('가족 모두 안전해요'), findsOneWidget);
+    expect(find.textContaining('가족 모두 안전해요'), findsOneWidget);
     expect(find.text('어머니 김순자'), findsOneWidget);
   });
 

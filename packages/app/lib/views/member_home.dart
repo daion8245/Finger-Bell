@@ -8,8 +8,8 @@ import '../app_links.dart';
 import 'easy_home.dart';
 import 'member_widgets.dart';
 
-/// 어르신 일반 홈: 보호자 본인 계좌 구성(AccountCard + RecentCard) 재사용 + SOS·보호자.
-/// 문자·전화는 별도 앱이라 핑거벨 홈에 진입점을 두지 않습니다.
+/// 어르신 일반 홈 (Figma 1단계 "핑거벨 홈"): 주의 모드 카드, 보류 카드, 현재 잔액, 최근 거래.
+/// 송금·적금·대출은 은행 탭, SOS·보호자는 설정에 있습니다. 문자·전화는 별도 앱입니다.
 class SeniorHome extends StatelessWidget {
   final Member member;
   final FamilySnapshot data;
@@ -18,30 +18,39 @@ class SeniorHome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.fb;
     final now = context.read<FamilyCubit>().now;
+    final shell = context.read<ShellCubit>();
     final prompted = context.select((ShellCubit s) => s.state.prefs.easyModePrompted);
-    final caution = member.cautionMode ? CautionModeCard(member: member, now: now) : null;
-    final holds = [
-      for (final r in data.pending(member.id))
-        if (r.isHold) MemberHoldCard(key: ValueKey('hold-${r.id}'), request: r, member: member, now: now),
-    ];
-    final banking = guardianBanking(member);
-    final account = banking[0];
-    final recent = banking[1];
-    final sos = SosSlot(member: member, data: data);
-    final g = data.guardian;
-    final help = FraudHelpButton(
-      guardianName: g.name,
-      onCallGuardian: () => AppLinks.openCall(context.read<ShellCubit>(), peer: 'guardian'),
-    );
+    final hidden = context.select((ShellCubit s) => s.state.prefs.hideBalance);
     return FbView(
       children: [
-        Greeting('안녕하세요, ${member.name}님'),
         if (!prompted) const EasyModePromptCard(),
-        FbSplit(
-          main: [?caution, ...holds, account, recent, help],
-          side: [sos, GuardianCard(member: member, data: data)],
-          mobile: [?caution, ...holds, account, sos, recent, help],
+        // SOS 버튼은 설정에 있지만, 동결 중이면 해제 요청 카드를 홈 맨 위에 보여 줍니다.
+        if (member.isFrozen) SosSlot(member: member, data: data),
+        if (member.cautionMode) CautionModeCard(member: member, now: now),
+        for (final r in data.pending(member.id))
+          if (r.isHold) MemberHoldCard(key: ValueKey('hold-${r.id}'), request: r, member: member, now: now),
+        FbCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('${member.account.name} · 현재 잔액', style: FbText.label(c)),
+              const SizedBox(height: 6),
+              Semantics(
+                label: hidden ? '잔액 숨김' : '현재 잔액 ${won(member.balance)}',
+                excludeSemantics: true,
+                child: Text(wonOrHidden(member.balance, hidden: hidden), style: FbText.balance(c)),
+              ),
+            ],
+          ),
+        ),
+        // 시안의 "오늘" 꼬리표는 목록이 오늘 거래만은 아니어서 뺐습니다.
+        const SectionTitle('최근 거래'),
+        RecentTxList(member: member),
+        FraudHelpButton(
+          guardianName: data.guardian.name,
+          onCallGuardian: () => AppLinks.openCall(shell, peer: 'guardian'),
         ),
       ],
     );
@@ -117,6 +126,3 @@ class ChildHome extends StatelessWidget {
     );
   }
 }
-
-/// 보호자 본인 계좌: 가족 홈 위에 놓이는 잔액·송금·결제·최근 거래.
-List<Widget> guardianBanking(Member me) => [AccountCard(member: me), RecentCard(member: me)];

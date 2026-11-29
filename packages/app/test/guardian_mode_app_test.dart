@@ -80,26 +80,36 @@ void main() {
     shell.goto(Persona.guardian, AppTab.home);
     await _settle(tester);
 
-    // 1. 진행 중인 사건 근거 요약 확인 (보류 카드에서 한 번에 열기)
-    expect(find.text('위험 근거 요약'), findsOneWidget);
-    await tester.ensureVisible(find.text('위험 근거 요약 보기'));
+    // 1. 보호자 알림 카드 → [근거 보기] → 근거 카드와 전체 기록(시간순 근거 요약)
+    expect(find.text('보호자 알림'), findsOneWidget);
+    await tester.tap(find.text('근거 보기'));
+    await _settle(tester);
+    expect(find.text('위험 근거'), findsOneWidget);
+    expect(find.textContaining('위험 문자'), findsWidgets);
+    await tester.ensureVisible(find.text('전체 기록 보기'));
     await tester.pump();
-    await tester.tap(find.text('위험 근거 요약 보기'));
+    await tester.tap(find.text('전체 기록 보기'));
     await _settle(tester);
     expect(find.text('문자'), findsWidgets);
+    expect(find.text('시작 '), findsNothing);
     await tester.tap(find.byTooltip('닫기').last);
     await _settle(tester);
 
-    // 2. 보류 연장 후 해제
+    // 2. 근거 화면에서 보류 연장, 다시 열어 [해제] → 보류 관리 확인창 → 보류 해제
     await tester.ensureVisible(find.text('연장'));
     await tester.pump();
     await tester.tap(find.text('연장'));
     await _settle(tester);
     expect(repo.calls, contains('extend:req-live-1'));
 
+    await tester.tap(find.text('근거 보기'));
+    await _settle(tester);
     await tester.ensureVisible(find.text('해제'));
     await tester.pump();
     await tester.tap(find.text('해제'));
+    await _settle(tester);
+    expect(find.text('30분 연장'), findsOneWidget);
+    await tester.tap(find.text('보류 해제(바로 진행)'));
     await _settle(tester);
     expect(repo.calls, contains('decide:req-live-1:approve'));
 
@@ -117,15 +127,12 @@ void main() {
     await _settle(tester);
     expect(repo.calls, contains('releaseCautionMode:senior'));
 
-    // 5. 지난 위험 기록 보기 → 상세
-    await tester.ensureVisible(find.text('전체보기').last);
-    await tester.pump();
-    await tester.tap(find.text('전체보기').last);
+    // 5. 기록 탭 (Figma 위험 기록) → 상세
+    await tester.tap(find.text('기록'));
     await _settle(tester);
-    expect(find.text('가족 알림'), findsOneWidget);
-    expect(find.textContaining('어머니 김순자'), findsOneWidget);
-
-    await tester.tap(find.textContaining('어머니 김순자'));
+    expect(find.text('위험 기록'), findsOneWidget);
+    expect(find.text('보호자 해제'), findsWidgets);
+    await tester.tap(find.textContaining('어머니 ·').first);
     await _settle(tester);
     expect(find.textContaining('종료됨 (보호자 해제)'), findsOneWidget);
   });

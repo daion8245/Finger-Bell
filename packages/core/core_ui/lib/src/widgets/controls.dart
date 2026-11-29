@@ -63,7 +63,6 @@ class FbSegmented<T> extends StatelessWidget {
   final List<(T, String)> options;
   final T value;
   final ValueChanged<T> onChanged;
-  final bool compact;
   final Color? background;
 
   const FbSegmented({
@@ -71,7 +70,6 @@ class FbSegmented<T> extends StatelessWidget {
     required this.options,
     required this.value,
     required this.onChanged,
-    this.compact = false,
     this.background,
   });
 
@@ -83,34 +81,27 @@ class FbSegmented<T> extends StatelessWidget {
         _SegButton(
           label: label,
           selected: v == value,
-          compact: compact,
           onTap: () => onChanged(v),
         ),
     ];
-    final box = Container(
-      padding: EdgeInsets.all(compact ? 3 : 4),
+    return Container(
+      padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: background ?? c.soft,
-        borderRadius: BorderRadius.circular(compact ? 99 : 12),
+        borderRadius: BorderRadius.circular(12),
         border: c.cardBorder != null ? Border.all(color: c.cardBorder!) : null,
       ),
-      child: Row(
-        mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
-        children: [for (final w in children) compact ? w : Expanded(child: w)],
-      ),
+      child: Row(children: [for (final w in children) Expanded(child: w)]),
     );
-    // compact(상단 사용자 전환)는 글자 폭만큼만 차지하고, 자리가 모자라면 통째로 줄여 한 줄에 둡니다.
-    return compact ? FittedBox(fit: BoxFit.scaleDown, child: box) : box;
   }
 }
 
 class _SegButton extends StatelessWidget {
   final String label;
   final bool selected;
-  final bool compact;
   final VoidCallback onTap;
 
-  const _SegButton({required this.label, required this.selected, required this.compact, required this.onTap});
+  const _SegButton({required this.label, required this.selected, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -123,16 +114,13 @@ class _SegButton extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          constraints: BoxConstraints(minWidth: compact ? 44 : 57, minHeight: compact ? 48 : 57),
+          constraints: const BoxConstraints(minWidth: 57, minHeight: 57),
           alignment: Alignment.center,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 6, vertical: compact ? 8 : 10),
-          // compact(상단 사용자 전환)는 Figma처럼 선택된 칸을 남보라로 채웁니다.
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
           decoration: BoxDecoration(
-            color: selected ? (compact ? c.blue : Colors.white) : Colors.transparent,
-            borderRadius: BorderRadius.circular(compact ? 99 : 9),
-            boxShadow: selected && !compact
-                ? const [BoxShadow(color: Color(0x1A141E32), blurRadius: 2, offset: Offset(0, 1))]
-                : null,
+            color: selected ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+            boxShadow: selected ? const [BoxShadow(color: Color(0x1A141E32), blurRadius: 2, offset: Offset(0, 1))] : null,
           ),
           child: Text(
             label,
@@ -140,9 +128,9 @@ class _SegButton extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: compact ? 12.5 : 14.1,
+              fontSize: 14.1,
               fontWeight: FontWeight.w700,
-              color: selected ? (compact ? Colors.white : c.blueStrong) : c.muted,
+              color: selected ? c.blueStrong : c.muted,
             ),
           ),
         ),

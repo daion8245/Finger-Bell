@@ -96,11 +96,17 @@ void main() {
     expect(y1, lessThan(y2));
     expect(y2, lessThan(y3));
 
-    // 보류 카드에서 한 번에 위험 근거 요약 시트를 열 수 있습니다.
-    final openBtn = find.text('위험 근거 요약 보기');
-    await tester.ensureVisible(openBtn);
+    // 보류 카드 [근거 보기] → 근거 화면 [전체 기록 보기]로 시간순 위험 근거 요약 시트를 엽니다.
+    await tester.ensureVisible(find.text('근거 보기'));
     await tester.pumpAndSettle();
-    await tester.tap(openBtn);
+    await tester.tap(find.text('근거 보기'));
+    await _settle(tester);
+    // 근거 화면은 문자·통화 근거를 카드로 보여 줍니다 (보류 기록은 빼고).
+    expect(find.textContaining('위험 문자'), findsWidgets);
+    expect(find.textContaining('위험 통화'), findsWidgets);
+    await tester.ensureVisible(find.text('전체 기록 보기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('전체 기록 보기'));
     await _settle(tester);
 
     expect(find.text('문자'), findsWidgets);
@@ -121,21 +127,21 @@ void main() {
     await _pumpGuardianWidget(
       tester,
       snapshot: demoSnapshotJson(now: now, incidents: [closedInc]),
-      builder: (data) => GuardianAlertsView(data: data),
+      builder: (data) => GuardianRecordsView(data: data),
     );
 
-    await tester.tap(find.text('위험 기록'));
-    await _settle(tester);
-
-    expect(find.textContaining('어머니 김순자'), findsOneWidget);
+    // Figma 위험 기록: 날짜, 단계·조치 꼬리표, "어머니 · 무엇을 했는지".
+    expect(find.text('위험 기록'), findsOneWidget);
+    expect(find.text(formatDate(DateTime.parse(closedInc['started_at'] as String))), findsOneWidget);
     expect(find.text('보호자 해제'), findsOneWidget);
+    expect(find.textContaining('어머니 ·'), findsOneWidget);
 
-    await tester.tap(find.textContaining('어머니 김순자'));
+    await tester.tap(find.textContaining('어머니 ·'));
     await _settle(tester);
 
     expect(find.text('위험 근거 요약'), findsOneWidget);
     expect(find.textContaining('종료됨 (보호자 해제)'), findsOneWidget);
-    expect(find.text('주의 모드 해제 (보호자 해제)'), findsOneWidget);
+    expect(find.text('주의 모드 해제 (보호자 해제)'), findsWidgets); // 기록 카드와 요약 시트
     expect(find.text('보호자 조치'), findsOneWidget);
   });
 
@@ -304,21 +310,24 @@ void main() {
       ),
     );
 
-    // 주의 모드 밖에서 만들어진 보류 카드에는 요약 버튼이 없습니다.
-    expect(
-      find.descendant(of: find.byKey(const ValueKey('card-outside')), matching: find.text('위험 근거 요약 보기')),
-      findsNothing,
-    );
+    // 주의 모드 밖에서 만들어진 보류의 근거 화면에는 사건 기록 버튼이 없습니다.
+    await tester.ensureVisible(find.descendant(of: find.byKey(const ValueKey('card-outside')), matching: find.text('근거 보기')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('card-outside')), matching: find.text('근거 보기')));
+    await _settle(tester);
+    expect(find.text('전체 기록 보기'), findsNothing);
+    await tester.tap(find.byTooltip('닫기').last);
+    await _settle(tester);
 
-    // 주의 모드 중 만들어진 보류 카드는 사건이 종료되고 새 사건이 열렸어도 원래 사건을 엽니다.
-    final oldCardBtn = find.descendant(
-      of: find.byKey(const ValueKey('card-old')),
-      matching: find.text('위험 근거 요약 보기'),
-    );
-    expect(oldCardBtn, findsOneWidget);
+    // 주의 모드 중 만들어진 보류는 사건이 종료되고 새 사건이 열렸어도 원래 사건을 엽니다.
+    final oldCardBtn = find.descendant(of: find.byKey(const ValueKey('card-old')), matching: find.text('근거 보기'));
     await tester.ensureVisible(oldCardBtn);
     await tester.pumpAndSettle();
     await tester.tap(oldCardBtn);
+    await _settle(tester);
+    await tester.ensureVisible(find.text('전체 기록 보기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('전체 기록 보기'));
     await _settle(tester);
 
     expect(find.text('이전 사건에서 보류된 송금 근거'), findsOneWidget);
@@ -353,12 +362,16 @@ void main() {
       ),
     );
 
-    await tester.ensureVisible(find.text('위험 근거 요약 보기'));
+    await tester.ensureVisible(find.text('근거 보기'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('위험 근거 요약 보기'));
+    await tester.tap(find.text('근거 보기'));
+    await _settle(tester);
+    await tester.ensureVisible(find.text('전체 기록 보기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('전체 기록 보기'));
     await _settle(tester);
 
-    expect(find.text('위험 문자 수신 (금융감독원) · 기관 사칭 의심'), findsOneWidget);
+    expect(find.text('위험 문자 수신 (금융감독원) · 기관 사칭 의심'), findsWidgets);
     expect(find.text('위험 통화 감지 · 적금 해지 요구'), findsNothing);
     expect(find.text('이정민님께 송금 보류 만료 · 본인 재확인 대기'), findsNothing);
 
@@ -397,8 +410,8 @@ void main() {
     repo.emitEvent(const FamilyEvent(type: 'reconfirm', memberId: 'senior', requestId: 'req-live'));
     await _settle(tester);
 
-    expect(find.text('위험 통화 감지 · 적금 해지 요구'), findsOneWidget);
-    expect(find.text('이정민님께 500,000원 송금 시도'), findsOneWidget);
+    expect(find.text('위험 통화 감지 · 적금 해지 요구'), findsWidgets);
+    expect(find.text('이정민님께 500,000원 송금 시도'), findsWidgets);
     expect(find.text('이정민님께 송금 보류 만료 · 본인 재확인 대기'), findsOneWidget);
   });
 

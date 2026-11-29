@@ -29,6 +29,13 @@ class _RecordingFeedback implements FeedbackOutput {
   }
 }
 
+/// 실제 기기처럼 앱 상태를 한 단계씩 옮깁니다 (검색칸의 AppLifecycleListener는 paused → resumed 직행을 허용하지 않습니다).
+void _lifecycle(WidgetTester tester, List<AppLifecycleState> states) {
+  for (final s in states) {
+    tester.binding.handleAppLifecycleStateChanged(s);
+  }
+}
+
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 6; i++) {
     await tester.pump(const Duration(milliseconds: 100));
@@ -110,7 +117,7 @@ Future<(FakeFamilyRepository, FamilyCubit, MemoryPrefsStore)> _pumpSmsApp(
 }
 
 void main() {
-  testWidgets('SmsApp shows iOS Messages list newest-first with risk icon and label, without FingerBell header', (tester) async {
+  testWidgets('SmsApp shows the Figma 문자 list newest-first with risk icon and label, without FingerBell app header', (tester) async {
     final now = DateTime(2026, 11, 17, 16, 0);
     await _pumpSmsApp(
       tester,
@@ -139,11 +146,11 @@ void main() {
       ),
     );
 
-    expect(find.text('메시지'), findsOneWidget);
+    expect(find.text('문자'), findsOneWidget);
     expect(find.text('핑거벨 문자'), findsNothing);
     expect(find.text('어르신'), findsNothing);
-    expect(find.text('위험'), findsOneWidget);
-    expect(find.text('주의'), findsOneWidget);
+    expect(find.text('위험 문자 · 링크 포함'), findsOneWidget);
+    expect(find.text('주의가 필요한 문자'), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNWidgets(2));
     expect(find.byIcon(Icons.person_rounded), findsOneWidget);
     expect(find.text('어제'), findsOneWidget);
@@ -162,7 +169,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('conversation-back-button')));
     await _settle(tester);
-    expect(find.text('메시지'), findsOneWidget);
+    expect(find.text('문자'), findsOneWidget);
     expect(find.text('사기 의심 문자'), findsNothing);
   });
 
@@ -192,16 +199,23 @@ void main() {
       find.textRange.ofSubstring('02-0000', descendentOf: find.byKey(bubbleTextKey)),
     );
     await _settle(tester);
+    expect(opened, isEmpty);
+    await tester.tap(find.text('통화하기'));
+    await _settle(tester);
     expect(opened.last, Uri.parse('fingerbell://call/dial?peer=counterpart&phone=02-0000-1332'));
 
     opened.clear();
     await tester.tap(phoneRow);
+    await _settle(tester);
+    await tester.tap(find.text('통화하기'));
     await _settle(tester);
     expect(opened, [Uri.parse('fingerbell://call/dial?peer=counterpart&phone=02-0000-1332')]);
 
     // 2. 대화 화면 위쪽 막대의 전화 버튼 누름 -> 같은 번호로 전화 앱 발신 화면 열기
     opened.clear();
     await tester.tap(find.byKey(const ValueKey('conversation-call-button')));
+    await _settle(tester);
+    await tester.tap(find.text('통화하기'));
     await _settle(tester);
     expect(opened, [Uri.parse('fingerbell://call/dial?peer=counterpart&phone=02-0000-1332')]);
 
@@ -249,8 +263,8 @@ void main() {
       initialLink: Uri.parse('fingerbell://sms/conversation?phone=010-9999-9999'),
     );
 
-    // 모르는 번호 링크이면 대화 목록('메시지')에 머무릅니다.
-    expect(find.text('메시지'), findsOneWidget);
+    // 모르는 번호 링크이면 대화 목록('문자')에 머무릅니다.
+    expect(find.text('문자'), findsOneWidget);
     expect(find.text('안심택배'), findsOneWidget);
     expect(find.text('사기 의심 문자'), findsNothing);
 
@@ -263,15 +277,15 @@ void main() {
       (_) {},
     );
     await _settle(tester);
-    expect(find.text('메시지'), findsOneWidget);
+    expect(find.text('문자'), findsOneWidget);
     expect(find.text('사기 의심 문자'), findsNothing);
 
-    // 공유 역할이 아이로 바뀌고 resume 되면 아이의 빈 문자 목록('메시지 없음')으로 전환
+    // 공유 역할이 아이로 바뀌고 resume 되면 아이의 빈 문자 목록('받은 문자가 없어요')으로 전환
     await store.saveString('persona', 'child');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await _settle(tester);
     expect(find.text('아이'), findsNothing);
-    expect(find.text('메시지 없음'), findsOneWidget);
+    expect(find.text('받은 문자가 없어요'), findsOneWidget);
   });
 
   testWidgets('SmsApp announces incoming SMS and opens phone app on incoming call only while foreground', (tester) async {
@@ -286,7 +300,7 @@ void main() {
     );
 
     // 백그라운드(paused) 상태에서는 문자 안내·전화 앱 열기를 하지 않습니다.
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    _lifecycle(tester, const [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]);
     await tester.pump();
     repo.emitEvent(
       const FamilyEvent(
@@ -308,7 +322,7 @@ void main() {
     expect(opened, isEmpty);
 
     // 포그라운드(resumed)에서 새 위험 문자는 경고음·진동·음성으로 알리고, 걸려 온 전화는 전화 앱을 엽니다.
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _lifecycle(tester, const [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
     await _settle(tester);
     expect(opened, [Uri.parse('fingerbell://call/incoming?callId=${call.id}')]);
 
@@ -335,12 +349,14 @@ void main() {
     );
 
     expect(tester.takeException(), isNull);
-    expect(find.text('메시지'), findsOneWidget);
+    expect(find.text('문자'), findsOneWidget);
     expect(
       tester.getSize(find.byKey(const ValueKey('conv-02-0000-1332'))).height,
       greaterThanOrEqualTo(57),
     );
 
+    await tester.ensureVisible(find.byKey(const ValueKey('conv-02-0000-1332')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('conv-02-0000-1332')));
     await _settle(tester);
     expect(tester.takeException(), isNull);

@@ -87,10 +87,13 @@ Future<bool> _showDisadvantageConfirmDialog(
   return res ?? false;
 }
 
-String _formatDate(DateTime dt) {
-  final local = dt.toLocal();
-  return '${local.year}년 ${local.month}월 ${local.day}일';
-}
+/// 보류된 거래의 짧은 이름 (Figma "해지 보호", "30분 동안 해지를 보류했어요").
+String holdNoun(ApprovalRequest? r) => switch (r?.type) {
+  'savings_cancel' => '해지',
+  'loan_apply' => '대출 신청',
+  'transfer' => '송금',
+  _ => '거래',
+};
 
 /// 계좌 조회 시트: 입출금 통장, 적금·예금(만기 전 해지), 대출 안내, 거래 내역 이동.
 class AccountsSheet extends StatelessWidget {
@@ -171,7 +174,7 @@ class AccountsSheet extends StatelessWidget {
                         style: FbText.small(c).copyWith(color: c.ink2, fontWeight: FontWeight.w600),
                       ),
                       if (acct.maturityDate != null)
-                        Text('만기일 ${_formatDate(acct.maturityDate!)}', style: FbText.small(c)),
+                        Text('만기일 ${formatDate(acct.maturityDate!)}', style: FbText.small(c)),
                       const SizedBox(height: 12),
                       FbButton.gray(
                         '만기 전 해지',
@@ -439,7 +442,7 @@ class _SavingsCancelSheetState extends State<SavingsCancelSheet> {
             _KeyValueLine('지금까지 쌓인 이자', won(calc.accruedInterest)),
             if (acct.maturityDate != null) ...[
               const SizedBox(height: 8),
-              _KeyValueLine('만기일', _formatDate(acct.maturityDate!)),
+              _KeyValueLine('만기일', formatDate(acct.maturityDate!)),
             ],
           ],
         ),
@@ -1662,9 +1665,10 @@ class _HoldWaitingPanelState extends State<_HoldWaitingPanel> {
         ],
       );
     }
-    // Figma "30분 동안 보류했어요": 원형 카운트다운 + 보호자 알림 + [취소(되돌리기)].
+    // Figma "30분 동안 해지를 보류했어요": 원형 카운트다운 + 보호자 알림 + [해지 취소하기(되돌리기)] + [보호자와 통화하기].
     final expires = req?.expiresAt;
     final total = expires == null ? Duration.zero : expires.difference(req!.createdAt);
+    final noun = holdNoun(req);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1674,7 +1678,7 @@ class _HoldWaitingPanelState extends State<_HoldWaitingPanel> {
             ExcludeSemantics(child: Icon(Icons.verified_user_outlined, size: 16, color: c.blue)),
             const SizedBox(width: 6),
             Flexible(
-              child: Text('핑거벨 · 거래 보호', style: TextStyle(fontSize: 13.2, fontWeight: FontWeight.w700, color: c.blueStrong)),
+              child: Text('핑거벨 · $noun 보호', style: TextStyle(fontSize: 13.2, fontWeight: FontWeight.w700, color: c.blueStrong)),
             ),
           ],
         ),
@@ -1683,7 +1687,7 @@ class _HoldWaitingPanelState extends State<_HoldWaitingPanel> {
           liveRegion: true,
           header: true,
           child: Text(
-            '거래를 30분 동안 보류했어요',
+            '30분 동안 ${josa(noun, '을', '를')} 보류했어요',
             style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -.6, height: 1.35, color: c.ink),
           ),
         ),
@@ -1693,23 +1697,29 @@ class _HoldWaitingPanelState extends State<_HoldWaitingPanel> {
             until: expires,
             now: context.read<FamilyCubit>().now,
             total: total > Duration.zero ? total : const Duration(minutes: 30),
-            caption: '보류 남은 시간',
+            caption: '$noun 보류 중',
           ),
         ],
         const SizedBox(height: 20),
-        if ((req?.easyExplanation ?? '').isNotEmpty) ...[
-          Text(req!.easyExplanation, style: FbText.body(c)),
-          const SizedBox(height: 4),
-        ],
         Text(
-          '${widget.data.guardian.name}님께 알림을 보냈어요. 확인하면 바로 알려드려요.',
+          '보호자에게 알렸어요.\n확인하면 바로 알려드려요',
           style: FbText.body(c).copyWith(fontWeight: FontWeight.w700, color: c.ink),
         ),
+        if ((req?.easyExplanation ?? '').isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(req!.easyExplanation, style: FbText.small(c).copyWith(color: c.ink2)),
+        ],
         const SizedBox(height: 20),
         if (req != null) ...[
-          FbButton('취소', busy: _busy, onPressed: () => _cancel(req.id)),
+          FbButton('$noun 취소하기(되돌리기)', busy: _busy, onPressed: () => _cancel(req.id)),
           const SizedBox(height: 8),
         ],
+        FbButton(
+          '보호자와 통화하기',
+          variant: FbButtonVariant.white,
+          onPressed: () => _callGuardian(context, widget.member.id),
+        ),
+        const SizedBox(height: 8),
         FbButton.gray(
           '보호자 화면에서 확인하기 (시연)',
           onPressed: () => context.read<ShellCubit>().goto(Persona.guardian, AppTab.home),

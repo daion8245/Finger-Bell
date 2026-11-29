@@ -706,38 +706,64 @@ class _TransferSheetState extends State<TransferSheet> {
         ],
       );
     }
+    // Figma "30분 동안 해지를 보류했어요"와 같은 구성: 원형 카운트다운, 보호자 알림, [송금 취소하기(되돌리기)], [보호자와 통화하기].
+    final expires = req?.expiresAt;
+    final total = expires == null ? Duration.zero : expires.difference(req!.createdAt);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SheetHead(onClose: _close),
+        Row(
+          children: [
+            ExcludeSemantics(child: Icon(Icons.verified_user_outlined, size: 16, color: c.blue)),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text('핑거벨 · 송금 보호', style: TextStyle(fontSize: 13.2, fontWeight: FontWeight.w700, color: c.blueStrong)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         Focus(
           focusNode: _warningFocus,
-          child: CenterBlock(
-            icon: const ResultIcon(FbIcons.clock, tone: ResultTone.soft, ringing: true),
-            title: '거래를 30분 동안 보류했어요',
-            body: '${req?.easyExplanation ?? ''}\n${data.guardian.name}님께 알림을 보냈어요.',
+          child: Semantics(
+            liveRegion: true,
+            header: true,
+            child: Text(
+              '30분 동안 송금을 보류했어요',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -.6, height: 1.35, color: c.ink),
+            ),
           ),
         ),
-        if (req?.expiresAt != null)
-          Wrap(
-            alignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text('보류 남은 시간 · ', style: FbText.hint(c)),
-              CountdownText(
-                until: req!.expiresAt!,
-                now: context.read<FamilyCubit>().now,
-                format: formatMinSec,
-                style: FbText.hint(c).copyWith(fontWeight: FontWeight.w800, color: c.ink2),
-              ),
-            ],
+        if (expires != null) ...[
+          const SizedBox(height: 20),
+          CountdownRing(
+            until: expires,
+            now: context.read<FamilyCubit>().now,
+            total: total > Duration.zero ? total : const Duration(minutes: 30),
+            caption: '송금 보류 중',
           ),
-        const SizedBox(height: 22.4),
+        ],
+        const SizedBox(height: 20),
+        Text(
+          '보호자에게 알렸어요.\n확인하면 바로 알려드려요',
+          style: FbText.body(c).copyWith(fontWeight: FontWeight.w700, color: c.ink),
+        ),
+        if ((req?.easyExplanation ?? '').isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(req!.easyExplanation, style: FbText.small(c).copyWith(color: c.ink2)),
+        ],
+        const SizedBox(height: 20),
         if (req != null) ...[
-          FbButton.gray('취소', busy: _busy, onPressed: () => _cancelHold(req.id)),
+          FbButton('송금 취소하기(되돌리기)', busy: _busy, onPressed: () => _cancelHold(req.id)),
           const SizedBox(height: 8),
         ],
-        FbButton('보호자 화면에서 확인하기 (시연)', onPressed: () => _shell.goto(Persona.guardian, AppTab.home)),
+        FbButton(
+          '보호자와 통화하기',
+          variant: FbButtonVariant.white,
+          onPressed: widget.onCallGuardian ?? () => _shell.say('(시연) 보호자 ${data.guardian.name}님께 전화를 연결해요'),
+        ),
+        const SizedBox(height: 8),
+        FbButton.gray('보호자 화면에서 확인하기 (시연)', onPressed: () => _shell.goto(Persona.guardian, AppTab.home)),
         const SizedBox(height: 8),
         FraudHelpButton(onCallGuardian: widget.onCallGuardian, guardianName: data.guardian.name),
         const SizedBox(height: 8),

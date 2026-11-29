@@ -7,11 +7,14 @@ import 'package:feature_call/feature_call.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../shell/layouts.dart';
 import '../shell/scenarios.dart';
 import '../shell/shake_watcher.dart';
+import 'member_widgets.dart';
 import 'settings_sheets.dart';
 
-/// 설정: 큰 글씨·고대비·음성 안내·흔들기 SOS·잔액 숨기기, 서버 연결과 연동 기록.
+/// 설정: 시연 사용자, (어르신) SOS·보호자, 쉬운 화면·큰 글씨·고대비·음성 안내·흔들기 SOS·잔액 숨기기,
+/// 서버 연결과 연동 기록. 시안의 하단 메뉴에 없는 기능을 여기에 모읍니다.
 class SettingsView extends StatefulWidget {
   final String serverAddress;
   const SettingsView({super.key, required this.serverAddress});
@@ -81,9 +84,35 @@ class _SettingsViewState extends State<SettingsView> {
       },
     );
 
+    final me = persona.memberId == null ? null : snap?.memberOrNull(persona.memberId!);
     return FbView(
       children: [
         const Greeting('설정'),
+        const FbCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              CardTitle('시연 사용자', desc: '이 기기에서 보여 줄 사람을 골라요'),
+              PersonaSwitch(),
+            ],
+          ),
+        ),
+        // 어르신의 SOS·보호자는 시안의 홈·은행에 없어 설정에 둡니다 (아이는 안심 탭에 있습니다).
+        if (me != null && !me.isChild && snap != null) ...[
+          SosSlot(member: me, data: snap, inCard: true),
+          GuardianCard(member: me, data: snap),
+        ],
+        if (persona == Persona.guardian && snap?.guardian.banking != null)
+          FbCard(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+            child: FbListRow(
+              leading: const TxLogo(icon: FbIcons.bank, blue: true),
+              title: const Text('내 계좌'),
+              subtitle: '보호자 본인 잔액·송금·결제',
+              chevron: true,
+              onTap: () => shell.switchTab(AppTab.bank),
+            ),
+          ),
         if (context.read<SipPhone?>() != null)
           FamilyContactsCard(contacts: familyContacts(context.read<FamilyCubit>().state.data)..remove(persona.name)),
         FbCard(
