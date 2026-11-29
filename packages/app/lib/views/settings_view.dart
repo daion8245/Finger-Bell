@@ -102,6 +102,7 @@ class _SettingsViewState extends State<SettingsView> {
                 motionSupported ? '휴대폰을 3초 동안 세게 흔들면 바로 동결돼요 (2.5g 이상)' : '이 기기는 흔들기 감지를 지원하지 않아요 · 휴대폰에서 써 보세요',
               ),
               row(PrefKey.hideBalance, '잔액 숨기기', '다른 사람에게 금액이 보이지 않아요'),
+              row(PrefKey.externalPhone, '외부 상대 전화기 역할', '이 기기의 전화·문자 앱이 외부 상대(counterpart)로 동작해요'),
             ],
           ),
         ),

@@ -106,8 +106,16 @@ class _CallAppState extends State<CallApp> {
   void _handleLink(Uri uri, CompanionScope scope) {
     final data = scope.family.state.snapshot;
     if (data == null) return;
-    final persona = scope.shell.state.persona;
-    final link = AppLinks.parseCallLink(uri, localPersona: persona, snapshot: data);
+    final shellState = scope.shell.state;
+    final persona = shellState.persona;
+    final externalPhone = shellState.prefs.externalPhone;
+    final participantId = shellState.callParticipantId;
+    final link = AppLinks.parseCallLink(
+      uri,
+      localPersona: persona,
+      externalPhone: externalPhone,
+      snapshot: data,
+    );
     if (link == null) return;
 
     switch (link.kind) {
@@ -118,24 +126,33 @@ class _CallAppState extends State<CallApp> {
       case CallLinkKind.incoming:
         _checkIncomingCall(scope, requiredCallId: link.callId);
       case CallLinkKind.dial:
-        final resolved = _resolvePeerInfo(
-          data,
-          peerId: link.peerId!,
-          fallbackPhone: link.phone,
-          fallbackName: link.name,
-        );
-        if (resolved == null) {
-          _goHomeKeypad();
-          return;
+        final String? dialName;
+        final String? dialPhone;
+        if (externalPhone) {
+          dialName = (link.name != null && link.name!.isNotEmpty) ? link.name : '외부 발신';
+          dialPhone = (link.phone != null && link.phone!.isNotEmpty) ? link.phone : '02-0000-1332';
+        } else {
+          final resolved = _resolvePeerInfo(
+            data,
+            peerId: link.peerId!,
+            fallbackPhone: link.phone,
+            fallbackName: link.name,
+          );
+          if (resolved == null) {
+            _goHomeKeypad();
+            return;
+          }
+          dialName = resolved.name;
+          dialPhone = resolved.phone;
         }
         unawaited(
           _openCallRoute(
             scope,
-            localParticipantId: persona.name,
-            callerId: persona.name,
+            localParticipantId: participantId,
+            callerId: participantId,
             calleeId: link.peerId!,
-            peerName: resolved.name,
-            peerPhone: resolved.phone,
+            peerName: dialName,
+            peerPhone: dialPhone,
           ),
         );
     }
@@ -194,7 +211,7 @@ class _CallAppState extends State<CallApp> {
       return;
     }
     if (requiredCallId != null && activeCall.id != requiredCallId) return;
-    final myId = scope.shell.state.persona.name;
+    final myId = scope.shell.state.callParticipantId;
     if (activeCall.calleeId != myId) return;
     final key = '${activeCall.id}:$myId';
     if (_shownIncomingCallKey == key || _activeCallRouteId == activeCall.id) return;
@@ -325,9 +342,14 @@ class _CallAppState extends State<CallApp> {
     });
   }
 
-  void _dialFromKeypad(CompanionScope scope, FamilySnapshot data, Persona persona) {
+  void _dialFromKeypad(CompanionScope scope, FamilySnapshot data, ShellState shellState) {
     if (_dialInput.trim().isEmpty) return;
-    final target = resolveCallTargetByPhone(data, _dialInput, localPersona: persona);
+    final target = resolveCallTargetByPhone(
+      data,
+      _dialInput,
+      localPersona: shellState.persona,
+      externalPhone: shellState.prefs.externalPhone,
+    );
     if (target == null) {
       setState(() => _dialError = '지금 거신 번호는 없는 번호입니다');
       return;
@@ -336,14 +358,17 @@ class _CallAppState extends State<CallApp> {
       _dialInput = '';
       _dialError = null;
     });
+    final caller = shellState.callParticipantId;
+    final dialName = shellState.prefs.externalPhone ? '외부 발신' : target.peerName;
+    final dialPhone = shellState.prefs.externalPhone ? '02-0000-1332' : target.peerPhone;
     unawaited(
       _openCallRoute(
         scope,
-        localParticipantId: persona.name,
-        callerId: persona.name,
+        localParticipantId: caller,
+        callerId: caller,
         calleeId: target.peerId,
-        peerName: target.peerName,
-        peerPhone: target.peerPhone,
+        peerName: dialName,
+        peerPhone: dialPhone,
       ),
     );
   }
@@ -365,7 +390,10 @@ class _CallAppState extends State<CallApp> {
       onStateSynced: _checkIncomingCall,
       builder: (context, scope) {
         final highContrast = context.fb.cardBorder != null;
-        final persona = context.select((ShellCubit s) => s.state.persona);
+        final shellState = context.watch<ShellCubit>().state;
+        final persona = shellState.persona;
+        final participantId = shellState.callParticipantId;
+        final externalPhone = shellState.prefs.externalPhone;
         final familyState = context.watch<FamilyCubit>().state;
         final data = familyState.data;
         final iosTheme = iosNoSplashTheme(context);
@@ -395,23 +423,36 @@ class _CallAppState extends State<CallApp> {
                             onDigit: _appendDialChar,
                             onBackspace: _backspaceDial,
                             onClear: _clearDial,
-                            onCall: () => _dialFromKeypad(scope, data, persona),
+                            onCall: () => _dialFromKeypad(scope, data, shellState),
                           ),
                         _CallHomeTab.recent => _RecentCallsTab(
-                            entries: recentCallsForPersona(data, persona),
+                            entries: recentCallsForPersona(data, persona, participantId: participantId),
                             now: context.read<FamilyCubit>().now(),
                             highContrast: highContrast,
-                            onCallEntry: (entry) => _openCallRoute(
-                              scope,
-                              localParticipantId: persona.name,
-                              callerId: persona.name,
-                              calleeId: entry.peerId,
-                              peerName: entry.dialName,
-                              peerPhone: entry.dialPhone,
-                            ),
+                            onCallEntry: (entry) {
+                              final peerName = externalPhone
+                                  ? (entry.session.peerName.isNotEmpty && entry.session.peerName != entry.displayTitle
+                                        ? entry.session.peerName
+                                        : '외부 발신')
+                                  : entry.dialName;
+                              final peerPhone = externalPhone
+                                  ? (entry.session.peerPhone.isNotEmpty && entry.session.peerPhone != '앱 안 통화'
+                                        ? entry.session.peerPhone
+                                        : '02-0000-1332')
+                                  : entry.dialPhone;
+                              return _openCallRoute(
+                                scope,
+                                localParticipantId: participantId,
+                                callerId: participantId,
+                                calleeId: entry.peerId,
+                                peerName: peerName,
+                                peerPhone: peerPhone,
+                              );
+                            },
                           ),
                         _CallHomeTab.contacts => _ContactsTab(
                             persona: persona,
+                            externalPhone: externalPhone,
                             data: data,
                             highContrast: highContrast,
                             onCall: ({
@@ -420,8 +461,8 @@ class _CallAppState extends State<CallApp> {
                               required String peerPhone,
                             }) => _openCallRoute(
                               scope,
-                              localParticipantId: persona.name,
-                              callerId: persona.name,
+                              localParticipantId: participantId,
+                              callerId: participantId,
                               calleeId: calleeId,
                               peerName: peerName,
                               peerPhone: peerPhone,
@@ -905,6 +946,7 @@ class _RecentCallsTab extends StatelessWidget {
 
 class _ContactsTab extends StatelessWidget {
   final Persona persona;
+  final bool externalPhone;
   final FamilySnapshot data;
   final bool highContrast;
   final Future<void> Function({
@@ -915,6 +957,7 @@ class _ContactsTab extends StatelessWidget {
 
   const _ContactsTab({
     required this.persona,
+    this.externalPhone = false,
     required this.data,
     required this.highContrast,
     required this.onCall,
@@ -931,7 +974,19 @@ class _ContactsTab extends StatelessWidget {
     final navClearance = MediaQuery.paddingOf(context).bottom + 16;
 
     final List<({String keyId, String name, String? phone, String calleeId, String peerName, String peerPhone})> items;
-    if (persona == Persona.guardian) {
+    if (externalPhone) {
+      items = [
+        for (final m in data.members)
+          (
+            keyId: 'call-contact-external-${m.id}',
+            name: m.label,
+            phone: demoPhoneForMember(m.id).isNotEmpty ? demoPhoneForMember(m.id) : null,
+            calleeId: m.id,
+            peerName: '외부 발신',
+            peerPhone: '02-0000-1332',
+          ),
+      ];
+    } else if (persona == Persona.guardian) {
       items = [
         for (final m in data.members)
           (
@@ -990,7 +1045,7 @@ class _ContactsTab extends StatelessWidget {
                   separatorBuilder: (_, _) => Divider(height: 1, indent: 78, color: divider),
                   itemBuilder: (context, index) {
                     final item = items[index];
-                    final initialSource = item.peerName.replaceFirst('보호자 ', '').trim();
+                    final initialSource = item.name.replaceFirst('보호자 ', '').trim();
                     final initial = initialSource.isEmpty ? '?' : initialSource.characters.first;
 
                     return Semantics(

@@ -198,6 +198,7 @@ class _CompanionAppState extends State<CompanionApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycleState = state;
     if (state == AppLifecycleState.resumed) {
+      _family.reconnectRealtime();
       unawaited(_sync(refreshServer: true));
     }
   }

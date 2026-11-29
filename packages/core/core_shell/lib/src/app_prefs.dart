@@ -1,5 +1,5 @@
 /// 설정 화면의 켜고 끄는 항목.
-enum PrefKey { largeText, highContrast, voice, sound, haptics, shake, hideBalance, easyMode, easyModePrompted }
+enum PrefKey { largeText, highContrast, voice, sound, haptics, shake, hideBalance, easyMode, easyModePrompted, externalPhone }
 
 /// 취약계층 맞춤 화면 설정 (기획서 5.10, 7.1, 7.3).
 class AppPrefs {
@@ -12,6 +12,7 @@ class AppPrefs {
   final bool hideBalance;
   final bool easyMode;
   final bool easyModePrompted;
+  final bool externalPhone;
 
   const AppPrefs({
     this.largeText = false,
@@ -23,6 +24,7 @@ class AppPrefs {
     this.hideBalance = false,
     this.easyMode = false,
     this.easyModePrompted = false,
+    this.externalPhone = false,
   });
 
   bool operator [](PrefKey key) => switch (key) {
@@ -35,6 +37,7 @@ class AppPrefs {
     PrefKey.hideBalance => hideBalance,
     PrefKey.easyMode => easyMode,
     PrefKey.easyModePrompted => easyModePrompted,
+    PrefKey.externalPhone => externalPhone,
   };
 
   AppPrefs set(PrefKey key, bool value) => AppPrefs(
@@ -47,6 +50,7 @@ class AppPrefs {
     hideBalance: key == PrefKey.hideBalance ? value : hideBalance,
     easyMode: key == PrefKey.easyMode ? value : easyMode,
     easyModePrompted: key == PrefKey.easyModePrompted ? value : easyModePrompted,
+    externalPhone: key == PrefKey.externalPhone ? value : externalPhone,
   );
 
   static AppPrefs fromMap(Map<String, Object?> map) {
@@ -70,7 +74,8 @@ class AppPrefs {
           shake == other.shake &&
           hideBalance == other.hideBalance &&
           easyMode == other.easyMode &&
-          easyModePrompted == other.easyModePrompted;
+          easyModePrompted == other.easyModePrompted &&
+          externalPhone == other.externalPhone;
 
   @override
   int get hashCode => Object.hash(
@@ -83,5 +88,6 @@ class AppPrefs {
     hideBalance,
     easyMode,
     easyModePrompted,
+    externalPhone,
   );
 }

@@ -456,6 +456,9 @@ class FakeFamilyRepository implements FamilyRepository {
   void connect() => _connection.add(true);
 
   @override
+  void reconnect() => _connection.add(true);
+
+  @override
   void sendRtcSignal(Map<String, dynamic> signal) {
     sentSignals.add(signal);
     if (!_rtcSignals.isClosed) {

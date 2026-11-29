@@ -232,3 +232,24 @@ class CallSignalBody(BaseModel):
     data: dict | str | None = None
     sdp: str | None = None
     candidate: dict | str | None = None
+
+
+class PhishingAnalyzeBody(BaseModel):
+    """보이스피싱·스미싱 LLM RAG 통합 분석 요청."""
+
+    text: str = Field(min_length=1, max_length=6000)
+    channel: Literal["auto", "call", "sms"] = "auto"
+    sender_phone: str | None = Field(default=None, max_length=40)
+    sender_name: str | None = Field(default=None, max_length=80)
+    top_k: int = Field(default=5, ge=1, le=10)
+    use_llm: bool = True
+
+
+class RagSearchBody(BaseModel):
+    """RAG 보이스피싱·스미싱 지식베이스 직접 검색 요청."""
+
+    query: str = Field(min_length=1, max_length=2000)
+    channel: Literal["auto", "call", "sms"] = "auto"
+    top_k: int = Field(default=5, ge=1, le=15)
+    include_normal: bool = False
+    include_stats: bool = True

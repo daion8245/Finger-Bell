@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:core_api/core_api.dart';
 
 import 'json.dart';
@@ -13,6 +15,7 @@ abstract interface class FamilyRepository {
   Stream<Map<String, dynamic>> get rtcSignals;
   Stream<bool> get connection;
   void connect();
+  void reconnect();
   void sendRtcSignal(Map<String, dynamic> signal);
 
   Future<FreezeResult> freeze(String memberId, SosTrigger trigger, {double? intensity});
@@ -109,7 +112,35 @@ class ApiFamilyRepository implements FamilyRepository {
   void connect() => realtime.connect();
 
   @override
-  void sendRtcSignal(Map<String, dynamic> signal) => realtime.sendJson(signal);
+  void reconnect() => realtime.reconnect();
+
+  @override
+  void sendRtcSignal(Map<String, dynamic> signal) {
+    final isRetry = signal['retry'] == true;
+    if (isRetry) {
+      realtime.reconnect();
+    } else if (realtime.isConnected) {
+      realtime.sendJson(signal);
+      return;
+    } else {
+      realtime.connect();
+    }
+    final callId = signal['call_id'] as String?;
+    final signalType = signal['signal_type'] as String?;
+    if (callId == null || callId.isEmpty || signalType == null || signalType.isEmpty) {
+      return;
+    }
+    unawaited(
+      api
+          .post('/calls/$callId/signal', {
+            'signal_type': signalType,
+            'from_id': signal['from'] ?? signal['from_id'],
+            if (signal['to'] != null || signal['to_id'] != null) 'to_id': signal['to'] ?? signal['to_id'],
+            if (signal['data'] != null) 'data': signal['data'],
+          })
+          .catchError((_) => <String, dynamic>{}),
+    );
+  }
 
   @override
   Future<FamilySnapshot> fetchState() async => FamilySnapshot.fromJson(await api.get('/state'));

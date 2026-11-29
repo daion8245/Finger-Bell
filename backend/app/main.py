@@ -6,11 +6,12 @@ import asyncio
 import logging
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import APIRouter, Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import inspect, select
 
 from . import clock
@@ -43,6 +44,8 @@ from .schemas import (
     PairingCodeIssueBody,
     PairingConnectBody,
     PaymentBody,
+    PhishingAnalyzeBody,
+    RagSearchBody,
     SavingsCancelBody,
     SleepGuardBody,
     SmsReceiveBody,
@@ -51,7 +54,9 @@ from .schemas import (
     UnfreezeBody,
 )
 from .seed import reset_demo_data, reset_schema, schema_outdated, seed
-from .service import DomainError, FamilyService
+from .service import DomainError, FamilyService, clear_all_call_buffers
+
+DETECTOR_HTML_PATH = Path(__file__).resolve().parent / "static" / "detector.html"
 
 log = logging.getLogger("fingerbell")
 
@@ -447,6 +452,39 @@ def create_app(settings: Settings | None = None, gateways: Gateways | None = Non
     def connect_pairing(body: PairingConnectBody, svc: FamilyService = Depends(service)):
         return done(svc, svc.connect_pairing(body.member_id, body.code, body.consented))
 
+    # ---------------- 보이스피싱·스미싱 LLM RAG 탐지 API
+    @api.post("/phishing/analyze")
+    def analyze_phishing(body: PhishingAnalyzeBody, svc: FamilyService = Depends(service)):
+        return done(
+            svc,
+            svc.analyze_phishing(
+                body.text,
+                channel=body.channel,
+                sender_phone=body.sender_phone or "",
+                sender_name=body.sender_name or "",
+                top_k=body.top_k,
+                use_llm=body.use_llm,
+            ),
+        )
+
+    @api.post("/rag/search")
+    def search_rag(body: RagSearchBody, svc: FamilyService = Depends(service)):
+        return svc.search_rag(
+            body.query,
+            top_k=body.top_k,
+            channel=body.channel,
+            include_normal=body.include_normal,
+            include_stats=body.include_stats,
+        )
+
+    @api.get("/rag/stats")
+    def rag_stats(svc: FamilyService = Depends(service)):
+        return svc.rag_stats()
+
+    @api.get("/rag/samples")
+    def rag_samples(svc: FamilyService = Depends(service)):
+        return svc.rag_demo_samples()
+
     # ---------------- 기타
     @api.post("/members/{member_id}/notices/{notice_id}/dismiss")
     def dismiss(member_id: str, notice_id: str, svc: FamilyService = Depends(service)):
@@ -467,6 +505,7 @@ def create_app(settings: Settings | None = None, gateways: Gateways | None = Non
         fds.reset()
         gateways.llm.reset()
         gateways.stt.reset()
+        clear_all_call_buffers()
         hub.publish([{"type": "reset", "message": "시연 데이터를 처음 상태로 되돌렸어요"}])
         return {"status": "done"}
 
@@ -486,6 +525,13 @@ def create_app(settings: Settings | None = None, gateways: Gateways | None = Non
             hub.disconnect(ws)
 
     app.include_router(api)
+
+    @app.get("/detector", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/rag", response_class=HTMLResponse, include_in_schema=False)
+    def detector_console():
+        if DETECTOR_HTML_PATH.is_file():
+            return HTMLResponse(DETECTOR_HTML_PATH.read_text(encoding="utf-8"))
+        return HTMLResponse("<h1>FingerBell Phishing RAG Detector Console</h1>", status_code=200)
 
     # 테스트와 첫 실행에서 테이블이 바로 필요할 수 있으므로 미리 만들어 둡니다
     if not inspect(engine).get_table_names():

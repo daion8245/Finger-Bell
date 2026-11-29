@@ -641,4 +641,38 @@ void main() {
     expect(find.byType(CallSheet), findsNothing);
     expect(find.text('통화 열기'), findsOneWidget);
   });
+
+  testWidgets('CounterpartSheet does not show 전화 받기 for outgoing or unrelated family calls', (tester) async {
+    final (_, family, _) = await pumpCallWidget(
+      tester,
+      CounterpartSheet(
+        rtcSession: NoopRtcPeerSession(),
+        chunkRecorder: NoopChunkRecorder(),
+      ),
+    );
+    await settle(tester);
+
+    // 1. Outgoing call from counterpart -> senior shows 거는 중 and only 통화 끊기
+    await family.startCall(
+      callerId: 'counterpart',
+      calleeId: 'senior',
+      peerPhone: '02-0000-1332',
+      peerName: '금융감독원 민원실(사칭)',
+    );
+    await settle(tester);
+    expect(find.text('어르신에게 거는 중 (02-0000-1332)'), findsOneWidget);
+    expect(find.text('전화 받기'), findsNothing);
+    expect(find.text('통화 끊기'), findsOneWidget);
+
+    // 2. Unrelated senior -> guardian call does not hijack CounterpartSheet
+    await family.startCall(
+      callerId: 'senior',
+      calleeId: 'guardian',
+      peerPhone: '010-0000-1024',
+      peerName: '보호자 김사랑',
+    );
+    await settle(tester);
+    expect(find.text('걸려 온 전화 대기 중'), findsOneWidget);
+    expect(find.text('전화 받기'), findsNothing);
+  });
 }

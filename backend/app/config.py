@@ -11,6 +11,7 @@ from pathlib import Path
 
 # 기본 DB는 실행 위치와 상관없이 backend/fingerbell.db
 DEFAULT_DATABASE_URL = f"sqlite:///{(Path(__file__).resolve().parents[1] / 'fingerbell.db').as_posix()}"
+DEFAULT_RAG_INDEX_PATH = (Path(__file__).resolve().parents[1] / "data" / "index" / "phishing_rag_index.joblib").as_posix()
 DEFAULT_LLM_MODEL = "google/gemini-3.8-flash"
 DEFAULT_STT_MODEL = "microsoft/mai-transcribe-2"
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
@@ -36,6 +37,13 @@ def _int(name: str, default: int) -> int:
         raise ValueError(f"{name} 값은 정수여야 합니다: {raw!r}") from exc
 
 
+def _bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str = DEFAULT_DATABASE_URL
@@ -59,6 +67,10 @@ class Settings:
     llm_timeout_seconds: float = 5.0
     stt_model: str = DEFAULT_STT_MODEL
     stt_timeout_seconds: float = 5.0
+    # 보이스피싱·스미싱 LLM RAG 지식베이스 설정
+    rag_enabled: bool = True
+    rag_index_path: str = DEFAULT_RAG_INDEX_PATH
+    rag_top_k: int = 5
     cors_origins: list[str] = field(default_factory=lambda: ["*"])
     # Asterisk ARI 주소 (예: http://127.0.0.1:8088/ari). 주면 SOS 문자를 보호자 앱으로 보내고, 없으면 모의 문자.
     asterisk_ari_url: str | None = None
@@ -72,6 +84,7 @@ class Settings:
         origins = os.getenv("FINGERBELL_CORS_ORIGINS", "*")
         model = (os.getenv("FINGERBELL_LLM_MODEL") or "").strip() or cls.llm_model
         stt_model = (os.getenv("FINGERBELL_STT_MODEL") or "").strip() or cls.stt_model
+        rag_path = (os.getenv("FINGERBELL_RAG_INDEX_PATH") or "").strip() or cls.rag_index_path
         return cls(
             database_url=os.getenv("FINGERBELL_DATABASE_URL", cls.database_url),
             hold_seconds=_int("FINGERBELL_HOLD_SECONDS", cls.hold_seconds),
@@ -83,6 +96,9 @@ class Settings:
             openrouter_api_key=(os.getenv("OPENROUTER_API_KEY") or "").strip(),
             llm_model=model,
             stt_model=stt_model,
+            rag_enabled=_bool("FINGERBELL_RAG_ENABLED", cls.rag_enabled),
+            rag_index_path=rag_path,
+            rag_top_k=_int("FINGERBELL_RAG_TOP_K", cls.rag_top_k),
             cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
             asterisk_ari_url=os.getenv("FINGERBELL_ASTERISK_ARI") or None,
             asterisk_ari_user=os.getenv("FINGERBELL_ASTERISK_ARI_USER", cls.asterisk_ari_user),

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'sms_bubble.dart';
+import 'sms_compose_sheet.dart';
 import 'sms_format.dart';
 
 /// 휴대폰 문자 화면 시트를 엽니다 (기획서 5.2).
@@ -33,8 +34,13 @@ class SmsSheet extends StatefulWidget {
   final String? initialSenderPhone;
   final int selectionTick;
   final bool asScreen;
+  final bool showRiskWarnings;
   final ValueChanged<String>? onTapPhone;
   final VoidCallback? onCallGuardian;
+  final SmsSendCallback? onSendSms;
+  final List<SmsRecipientOption>? composeRecipients;
+  final String? composeDefaultPhone;
+  final String? composeDefaultName;
 
   const SmsSheet({
     super.key,
@@ -42,8 +48,13 @@ class SmsSheet extends StatefulWidget {
     this.initialSenderPhone,
     this.selectionTick = 0,
     this.asScreen = false,
+    this.showRiskWarnings = true,
     this.onTapPhone,
     this.onCallGuardian,
+    this.onSendSms,
+    this.composeRecipients,
+    this.composeDefaultPhone,
+    this.composeDefaultName,
   });
 
   @override
@@ -148,6 +159,7 @@ class _SmsSheetState extends State<SmsSheet> {
               conversation: active,
               now: now,
               palette: palette,
+              showRiskWarnings: widget.showRiskWarnings,
               onBack: _closeConversation,
               onOpenBlockedLink: _openBlockedLink,
               onTapPhone: widget.onTapPhone,
@@ -161,7 +173,17 @@ class _SmsSheetState extends State<SmsSheet> {
               conversations: conversations,
               now: now,
               palette: palette,
+              showRiskWarnings: widget.showRiskWarnings,
               onSelectConversation: (conv) => _openConversation(conv.senderPhone),
+              onCompose: widget.onSendSms == null
+                  ? null
+                  : () => openSmsComposeSheet(
+                      context,
+                      onSendSms: widget.onSendSms!,
+                      recipients: widget.composeRecipients ?? defaultSmsRecipients,
+                      initialSenderPhone: widget.composeDefaultPhone ?? '02-0000-1332',
+                      initialSenderName: widget.composeDefaultName ?? '',
+                    ),
             ),
           );
         }
@@ -190,13 +212,17 @@ class _ConversationListView extends StatelessWidget {
   final List<SmsConversation> conversations;
   final DateTime now;
   final SmsPalette palette;
+  final bool showRiskWarnings;
   final ValueChanged<SmsConversation> onSelectConversation;
+  final VoidCallback? onCompose;
 
   const _ConversationListView({
     required this.conversations,
     required this.now,
     required this.palette,
+    this.showRiskWarnings = true,
     required this.onSelectConversation,
+    this.onCompose,
   });
 
   @override
@@ -207,18 +233,45 @@ class _ConversationListView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-          child: Semantics(
-            header: true,
-            child: Text(
-              '메시지',
-              style: TextStyle(
-                fontSize: 34,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.5,
-                color: palette.ink,
+          padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    '메시지',
+                    style: TextStyle(
+                      fontSize: 34,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.5,
+                      color: palette.ink,
+                    ),
+                  ),
+                ),
               ),
-            ),
+              if (onCompose != null)
+                Tooltip(
+                  message: '새 메시지',
+                  child: Semantics(
+                    button: true,
+                    label: '새 메시지',
+                    onTap: onCompose,
+                    excludeSemantics: true,
+                    child: InkWell(
+                      key: const ValueKey('sms-compose-button'),
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: onCompose,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 57, minHeight: 57),
+                        child: Center(
+                          child: Icon(Icons.edit_outlined, size: 26, color: palette.blue),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
         Divider(height: 1, color: palette.divider),
@@ -252,6 +305,7 @@ class _ConversationListView extends StatelessWidget {
                       conversation: conversations[i],
                       now: now,
                       palette: palette,
+                      showRiskWarnings: showRiskWarnings,
                       onTap: () => onSelectConversation(conversations[i]),
                     ),
                     if (i + 1 < conversations.length)
@@ -292,6 +346,7 @@ class _ConversationListView extends StatelessWidget {
                             conversation: conv,
                             now: now,
                             palette: palette,
+                            showRiskWarnings: showRiskWarnings,
                             onTap: () => onSelectConversation(conv),
                           );
                         },
@@ -309,6 +364,7 @@ class _ConversationRow extends StatelessWidget {
   final SmsConversation conversation;
   final DateTime now;
   final SmsPalette palette;
+  final bool showRiskWarnings;
   final VoidCallback onTap;
 
   const _ConversationRow({
@@ -316,13 +372,14 @@ class _ConversationRow extends StatelessWidget {
     required this.conversation,
     required this.now,
     required this.palette,
+    this.showRiskWarnings = true,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final hasDanger = conversation.hasDanger;
-    final hasCaution =
+    final hasDanger = showRiskWarnings && conversation.hasDanger;
+    final hasCaution = showRiskWarnings &&
         !hasDanger &&
         (conversation.lastMessage.isCaution || conversation.messages.any((m) => m.isCaution));
     final whenText = formatSmsListWhen(conversation.lastMessage.at, now);
@@ -503,6 +560,7 @@ class _ConversationThreadView extends StatelessWidget {
   final SmsConversation conversation;
   final DateTime now;
   final SmsPalette palette;
+  final bool showRiskWarnings;
   final VoidCallback onBack;
   final void Function(SmsMessage message, String url) onOpenBlockedLink;
   final ValueChanged<String>? onTapPhone;
@@ -512,6 +570,7 @@ class _ConversationThreadView extends StatelessWidget {
     required this.conversation,
     required this.now,
     required this.palette,
+    this.showRiskWarnings = true,
     required this.onBack,
     required this.onOpenBlockedLink,
     this.onTapPhone,
@@ -646,6 +705,7 @@ class _ConversationThreadView extends StatelessWidget {
             key: ValueKey('sms-${msg.id}'),
             message: msg,
             now: now,
+            showRiskWarnings: showRiskWarnings,
             onTapLink: (url) => onOpenBlockedLink(msg, url),
             onTapPhone: onTapPhone,
             onCallGuardian: onCallGuardian,

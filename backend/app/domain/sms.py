@@ -97,11 +97,15 @@ class SmsVerdict:
     reasons: list[str] = field(default_factory=list)
     explanation: str = ""
     rule_level: str = "low"
-    source: str = "rule"  # "rule" | "llm" | "rule_fallback"
+    source: str = "rule"  # "rule" | "rag" | "llm" | "llm_rag" | "rule_fallback"
     cached: bool = False
+    phishing_type: str = ""
+    rag_score: int | None = None
+    rag_matches: list[dict[str, Any]] = field(default_factory=list)
+    rag_stats: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "level": self.level,
             "reasons": list(self.reasons),
             "explanation": self.explanation,
@@ -109,6 +113,15 @@ class SmsVerdict:
             "source": self.source,
             "cached": self.cached,
         }
+        if self.phishing_type:
+            out["phishing_type"] = self.phishing_type
+        if self.rag_score is not None:
+            out["rag_score"] = self.rag_score
+        if self.rag_matches:
+            out["rag_matches"] = list(self.rag_matches)
+        if self.rag_stats:
+            out["rag_stats"] = list(self.rag_stats)
+        return out
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../app_links.dart';
+import '../call/call_lookup.dart';
 import '../companion_app.dart';
 import '../ios/ios_chrome.dart';
 import '../shell/feedback_service.dart';
@@ -60,15 +61,17 @@ class _SmsAppState extends State<SmsApp> {
   int _selectionTick = 0;
   String? _shownIncomingCallKey;
 
-  String _memberIdFor(Persona persona, FamilySnapshot data) =>
-      persona.memberId ?? data.guardian.banking?.id ?? 'guardian';
+  String _memberIdFor(ShellState shell, FamilySnapshot data) {
+    if (shell.prefs.externalPhone) return 'senior';
+    return shell.persona.memberId ?? data.guardian.banking?.id ?? 'guardian';
+  }
 
   void _handleLink(Uri uri, CompanionScope scope) {
     final link = AppLinks.parseSmsLink(uri);
     if (link == null) return;
     final data = scope.family.state.snapshot;
     if (data == null) return;
-    final memberId = _memberIdFor(scope.shell.state.persona, data);
+    final memberId = _memberIdFor(scope.shell.state, data);
     final member = data.memberOrNull(memberId);
     String? nextPhone;
     if (link.kind == SmsLinkKind.conversation && link.senderPhone != null && member != null) {
@@ -94,10 +97,11 @@ class _SmsAppState extends State<SmsApp> {
       return;
     }
     if (!scope.isForeground) return;
+    if (scope.shell.state.prefs.externalPhone) return;
     final data = scope.family.state.snapshot;
     final persona = scope.shell.state.persona;
     if (e.type == 'sms' && !e.fromThisDevice && e.message.isNotEmpty) {
-      final mine = data != null ? _memberIdFor(persona, data) : persona.memberId;
+      final mine = data != null ? _memberIdFor(scope.shell.state, data) : persona.memberId;
       if (mine != null && mine == e.memberId) {
         final dangerSms = e.level == 'danger';
         scope.shell.say(
@@ -116,7 +120,7 @@ class _SmsAppState extends State<SmsApp> {
       _shownIncomingCallKey = null;
       return;
     }
-    final myId = scope.shell.state.persona.name;
+    final myId = scope.shell.state.callParticipantId;
     if (activeCall.calleeId != myId) return;
     final key = '${activeCall.id}:$myId';
     if (_shownIncomingCallKey == key) return;
@@ -138,13 +142,51 @@ class _SmsAppState extends State<SmsApp> {
       onLink: _handleLink,
       onEvent: _handleEvent,
       onStateSynced: _checkIncomingCall,
-      builder: (context, _) {
+      builder: (context, scope) {
         final highContrast = context.fb.cardBorder != null;
-        final persona = context.select((ShellCubit s) => s.state.persona);
+        final shellState = context.watch<ShellCubit>().state;
+        final persona = shellState.persona;
+        final externalPhone = shellState.prefs.externalPhone;
         final familyState = context.watch<FamilyCubit>().state;
         final data = familyState.data;
         final shell = context.read<ShellCubit>();
-        final memberId = _memberIdFor(persona, data);
+        final memberId = _memberIdFor(shellState, data);
+        final guardianName = data.guardian.name.isNotEmpty ? data.guardian.name : '보호자';
+        final seniorMember = data.memberOrNull('senior');
+        final childMember = data.memberOrNull('child');
+        final List<SmsRecipientOption> composeRecipients;
+        final String composeDefaultPhone;
+        final String composeDefaultName;
+        if (externalPhone) {
+          composeRecipients = const [
+            ('senior', '어르신'),
+            ('child', '아이'),
+            ('guardian', '보호자'),
+          ];
+          composeDefaultPhone = '02-0000-1332';
+          composeDefaultName = '';
+        } else if (persona == Persona.guardian) {
+          composeRecipients = [
+            ('senior', seniorMember != null ? '어르신 (${seniorMember.name})' : '어르신'),
+            ('child', childMember != null ? '아이 (${childMember.name})' : '아이'),
+          ];
+          composeDefaultPhone = data.guardian.phone.isNotEmpty ? data.guardian.phone : '010-••••-1024';
+          composeDefaultName = '보호자 $guardianName';
+        } else if (persona == Persona.child) {
+          composeRecipients = [
+            ('guardian', '보호자 ($guardianName)'),
+            ('senior', seniorMember != null ? '어르신 (${seniorMember.name})' : '어르신'),
+          ];
+          composeDefaultPhone = childDemoPhone;
+          composeDefaultName = childMember?.label ?? '아들 이민준';
+        } else {
+          composeRecipients = [
+            ('guardian', '보호자 ($guardianName)'),
+            ('child', childMember != null ? '아이 (${childMember.name})' : '아이'),
+          ];
+          composeDefaultPhone = seniorDemoPhone;
+          composeDefaultName = seniorMember?.label ?? '어머니 김순자';
+        }
         return Theme(
           data: iosNoSplashTheme(context),
           child: AnnotatedRegion<SystemUiOverlayStyle>(
@@ -165,14 +207,41 @@ class _SmsAppState extends State<SmsApp> {
                       child: SmsSheet(
                         memberId: memberId,
                         asScreen: true,
+                        showRiskWarnings: !externalPhone,
                         initialSenderPhone: _selectedPhone,
                         selectionTick: _selectionTick,
-                        onTapPhone: (phone) => AppLinks.openCall(
-                          shell,
-                          peer: 'counterpart',
-                          phone: phone,
-                        ),
-                        onCallGuardian: persona == Persona.guardian
+                        composeRecipients: composeRecipients,
+                        composeDefaultPhone: composeDefaultPhone,
+                        composeDefaultName: composeDefaultName,
+                        onSendSms: ({
+                          required String recipientId,
+                          required String senderPhone,
+                          required String senderName,
+                          required String body,
+                        }) async {
+                          await scope.family.receiveSms(
+                            recipientId,
+                            senderPhone: senderPhone,
+                            senderName: senderName,
+                            body: body,
+                          );
+                          shell.say('문자를 보냈어요', toast: true, vibrate: const [40], speak: false);
+                        },
+                        onTapPhone: (phone) {
+                          final target = resolveCallTargetByPhone(
+                            data,
+                            phone,
+                            localPersona: persona,
+                            externalPhone: externalPhone,
+                          );
+                          final peer = target?.peerId ?? (externalPhone ? 'senior' : 'counterpart');
+                          AppLinks.openCall(
+                            shell,
+                            peer: peer,
+                            phone: peer == 'guardian' ? null : phone,
+                          );
+                        },
+                        onCallGuardian: (externalPhone || persona == Persona.guardian)
                             ? null
                             : () => AppLinks.openCall(shell, peer: 'guardian'),
                       ),

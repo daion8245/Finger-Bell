@@ -9,12 +9,17 @@
 | `app/domain/banking.py` | 가상 은행 확장(적금 만기 전 해지 이자 계산, 대출 상품·월 납입액/총 이자 계산)과 주의 모드 확인 질문·종합 판정 1차 규칙 |
 | `app/domain/sms.py` | 문자 1차 규칙 판정(기관 사칭·위험 키워드·링크·발신 번호 형태), 시연 문자 프리셋, 9절 정확도·오탐 검증용 가상 모음 |
 | `app/domain/call.py` | 통화 1차 규칙 판정(기관 사칭·안전 계좌·해지/대출 요구·비밀 강요·재촉), 시연 통화 대본(사기·정상), 9절 정확도·오탐 검증용 가상 문장 모음 |
+| `app/domain/rag.py` | 한국어 보이스피싱·스미싱 하이브리드 RAG 엔진(Word TF-IDF + Char n-gram + SVD-192 밀집 벡터 + RRF + 대조형 KorCCVi 분류기 + `<rag_reference>` 프롬프트 컨텍스트 생성) |
+| `app/domain/rag_stats.py` | 공공데이터포털(`data.go.kr`) 경찰청 공식 통계 4종 CSV 파서 및 스미싱·다채널 피싱 수법 지식 카드 |
+| `app/static/detector.html` | 브라우저용 보이스피싱·스미싱 LLM RAG 감지 콘솔 (`GET /detector`, `GET /rag`) |
 | `app/domain/fds.py` | AI FDS: 규칙 점수 + 사용자별 Isolation Forest (scikit-learn) |
 | `app/domain/catalog.py` | 안심 모드, 업종 MCC, 시연 가맹점 |
-| `app/integrations.py` | 오픈뱅킹 · FCM · SMS 어댑터(모의)와 OpenRouter LLM · 음성인식(STT) 게이트웨이(키가 없으면 모의, `OPENROUTER_API_KEY`(환경변수 또는 저장소에 올리지 않는 `backend/.env`)가 있으면 OpenRouter 호출, 모델 기본값 `FINGERBELL_LLM_MODEL=google/gemini-3.8-flash`, `FINGERBELL_STT_MODEL=microsoft/mai-transcribe-2`) |
+| `app/integrations.py` | 오픈뱅킹 · FCM · SMS 어댑터(모의)와 OpenRouter LLM RAG · 음성인식(STT) 게이트웨이(키가 없으면 규칙+RAG 모의, `OPENROUTER_API_KEY`(환경변수 또는 저장소에 올리지 않는 `backend/.env`)가 있으면 `<rag_reference>`를 주입해 OpenRouter 호출) |
 | `app/seed.py` | 시연 가족(김사랑 보호자, 김순자 어르신, 이민준 아이), 초기 정상 문자, FDS 학습용 과거 거래 |
+| `scripts/build_rag_index.py` | 다운로드된 KorCCVi + 공공데이터포털 10종 데이터셋을 전처리해 하이브리드 RAG 인덱스(`data/index/phishing_rag_index.joblib`) 생성 |
+| `scripts/eval_rag.py` | KorCCVi 공식 hold-out test 분할(누수 차단) 및 핑거벨 코퍼스 기반 RAG·LLM RAG 정량 성능 평가 스크립트 |
 | `scripts/eval_llm.py` | `OPENROUTER_API_KEY`가 있을 때 사람이 직접 실행하는 LLM 정확도·오탐·3회 일관성 평가 스크립트 |
-| `tests/` | pytest 테스트 (규칙 단계 검증, LLM/STT 실패 대체, 대표 시나리오 종단 통합 테스트 `test_stage8_scenario.py` 포함) |
+| `tests/` | pytest 테스트 (규칙 단계 검증, 하이브리드 RAG·LLM RAG 통합 검증 `test_rag.py`, LLM/STT 실패 대체, 대표 시나리오 종단 통합 테스트 `test_stage8_scenario.py` 포함) |
 
 ## 실행
 

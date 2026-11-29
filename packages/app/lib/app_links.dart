@@ -184,6 +184,7 @@ class AppLinks {
   static CallLink? parseCallLink(
     Uri? uri, {
     required Persona localPersona,
+    bool externalPhone = false,
     FamilySnapshot? snapshot,
   }) {
     if (uri == null || uri.scheme != 'fingerbell' || uri.host != 'call') return null;
@@ -202,7 +203,12 @@ class AppLinks {
     }
     if (path == '/dial') {
       final peer = query['peer']?.trim() ?? '';
-      if (!_isCallablePeer(peer, localPersona: localPersona, snapshot: snapshot)) {
+      if (!_isCallablePeer(
+        peer,
+        localPersona: localPersona,
+        externalPhone: externalPhone,
+        snapshot: snapshot,
+      )) {
         return const CallLink.home();
       }
       String? parsedPhone;
@@ -226,9 +232,19 @@ class AppLinks {
   static bool _isCallablePeer(
     String peer, {
     required Persona localPersona,
+    bool externalPhone = false,
     FamilySnapshot? snapshot,
   }) {
-    if (peer.isEmpty || peer == localPersona.name) return false;
+    if (peer.isEmpty) return false;
+    if (externalPhone) {
+      if (peer == 'counterpart') return false;
+      if (peer == 'guardian') return true;
+      if (snapshot != null) {
+        return snapshot.memberOrNull(peer) != null;
+      }
+      return peer == 'senior' || peer == 'child';
+    }
+    if (peer == localPersona.name) return false;
     if (peer == 'counterpart') return true;
     if (localPersona == Persona.guardian) {
       if (snapshot != null) {

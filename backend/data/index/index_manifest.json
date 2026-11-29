@@ -1,0 +1,113 @@
+{
+  "built_at": "2026-11-29T21:22:53",
+  "exclude_test": false,
+  "datasets_count": 10,
+  "datasets": [
+    {
+      "no": 5,
+      "file": "fss_source_file_mapping.csv",
+      "rows": 712,
+      "role": "금감원 원본 사례명 매핑"
+    },
+    {
+      "no": 1,
+      "file": "KorCCVi_v2_multimodal_calls.csv",
+      "rows": 1417,
+      "indexed_phishing": 706,
+      "indexed_normal": 711,
+      "role": "핵심 멀티모달 통화 전문 (금감원 사기 + AI Hub 정상)"
+    },
+    {
+      "no": 6,
+      "file": "transcripts/{vishing,non_vishing}/*.json",
+      "files": 1417,
+      "indexed_phishing_chunks": 3595,
+      "indexed_normal_chunks": 1973,
+      "role": "구간별·화자별 전사 JSON 청크 (실시간 통화 매칭)"
+    },
+    {
+      "no": 2,
+      "file": "df_data_vishing.csv",
+      "rows": 695,
+      "indexed_phishing": 691,
+      "role": "금감원 사기 통화 ASR 변형 코퍼스"
+    },
+    {
+      "no": 3,
+      "file": "KorCCVi_v2.1.csv",
+      "rows": 2927,
+      "indexed_phishing": 0,
+      "indexed_normal": 2232,
+      "role": "대규모 정상 대화 대조군 및 보충 사기 통화"
+    },
+    {
+      "no": 4,
+      "file": "KorCCViD_v1.3.csv",
+      "rows": 730,
+      "indexed_phishing": 3,
+      "indexed_normal": 609,
+      "role": "초기 공개판 코퍼스 (노이즈 태그 정제)"
+    },
+    {
+      "no": 7,
+      "file": "npa_voice_phishing_stats_15063815.csv",
+      "data_go_kr_id": "15063815",
+      "name": "경찰청_보이스피싱 현황",
+      "rows": 10,
+      "role": "공공데이터포털 경찰청 공식 통계"
+    },
+    {
+      "no": 8,
+      "file": "npa_info_theft_crime_stats_15158413.csv",
+      "data_go_kr_id": "15158413",
+      "name": "경찰청_정보탈취 연계형 범죄 현황",
+      "rows": 16,
+      "role": "공공데이터포털 경찰청 공식 통계"
+    },
+    {
+      "no": 9,
+      "file": "npa_regional_damage_stats_15157710.csv",
+      "data_go_kr_id": "15157710",
+      "name": "경찰청_전화금융사기 시도청별 피해금액 현황",
+      "rows": 18,
+      "role": "공공데이터포털 경찰청 공식 통계"
+    },
+    {
+      "no": 10,
+      "file": "jb_police_yearly_vishing_stats_15160051.csv",
+      "data_go_kr_id": "15160051",
+      "name": "전북경찰청_연도별 보이스피싱 현황",
+      "rows": 12,
+      "role": "공공데이터포털 경찰청 공식 통계"
+    }
+  ],
+  "phishing_docs_count": 5005,
+  "normal_docs_count": 5525,
+  "stat_docs_count": 6,
+  "category_distribution": {
+    "impersonation_prosecutor": {
+      "label": "기관사칭형 (검찰·경찰·수사기관)",
+      "count": 2232
+    },
+    "loan_fraud": {
+      "label": "대출사기형 (저금리·대환·정부지원)",
+      "count": 1520
+    },
+    "voice_phishing_general": {
+      "label": "기타 전화금융사기",
+      "count": 710
+    },
+    "impersonation_fss": {
+      "label": "기관사칭형 (금융감독원·금융당국)",
+      "count": 510
+    },
+    "smishing_malware": {
+      "label": "스미싱·악성앱·원격제어 연계형",
+      "count": 32
+    },
+    "messenger_family": {
+      "label": "메신저·지인사칭형",
+      "count": 1
+    }
+  }
+}

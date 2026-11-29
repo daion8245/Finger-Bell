@@ -48,12 +48,22 @@ class CallPeerTarget {
   });
 }
 
+const String seniorDemoPhone = '010-0000-0001';
+const String childDemoPhone = '010-0000-0002';
+
+String demoPhoneForMember(String memberId) => switch (memberId) {
+  'senior' => seniorDemoPhone,
+  'child' => childDemoPhone,
+  _ => '',
+};
+
 /// 서버 상태에 있는 보호자 번호, 문자 발신·본문 번호, 통화 대본 번호로 통화 상대를 찾습니다.
 /// 일치하는 번호가 없으면 null을 돌려줍니다.
 CallPeerTarget? resolveCallTargetByPhone(
   FamilySnapshot snapshot,
   String rawPhone, {
   Persona? localPersona,
+  bool externalPhone = false,
 }) {
   final normalized = normalizeCallPhone(rawPhone);
   if (normalized.isEmpty) return null;
@@ -69,7 +79,20 @@ CallPeerTarget? resolveCallTargetByPhone(
     return false;
   }
 
-  if (localPersona != Persona.guardian &&
+  if (externalPhone || localPersona == Persona.guardian) {
+    for (final m in snapshot.members) {
+      final phone = demoPhoneForMember(m.id);
+      if (phone.isNotEmpty && matches(phone)) {
+        return CallPeerTarget(
+          peerId: m.id,
+          peerName: m.label,
+          peerPhone: phone,
+        );
+      }
+    }
+  }
+
+  if ((externalPhone || localPersona != Persona.guardian) &&
       matches(snapshot.guardian.phone, allowBulletAsStar: true)) {
     final g = snapshot.guardian;
     return CallPeerTarget(
@@ -78,6 +101,9 @@ CallPeerTarget? resolveCallTargetByPhone(
       peerPhone: g.phone,
     );
   }
+
+  // 외부 상대 전화기 역할(counterpart)에서는 자기 자신(counterpart)으로 발신하지 않습니다.
+  if (externalPhone) return null;
 
   String? scriptNameForNormalized() {
     for (final script in snapshot.callScripts) {
@@ -158,8 +184,12 @@ class RecentCallEntry {
 }
 
 /// 서버 상태의 통화 목록에서 현재 기기 역할이 낀 통화만 최신순으로 정리합니다.
-List<RecentCallEntry> recentCallsForPersona(FamilySnapshot snapshot, Persona persona) {
-  final myId = persona.name;
+List<RecentCallEntry> recentCallsForPersona(
+  FamilySnapshot snapshot,
+  Persona persona, {
+  String? participantId,
+}) {
+  final myId = participantId ?? persona.name;
   final indexed = <(int, CallSession)>[];
   for (var i = 0; i < snapshot.calls.length; i++) {
     final c = snapshot.calls[i];
@@ -205,12 +235,13 @@ RecentCallEntry _describeRecentCall(CallSession call, FamilySnapshot snapshot, S
   if (otherId == 'senior' || otherId == 'child') {
     final m = snapshot.memberOrNull(otherId);
     final name = m?.label ?? (call.peerName.isNotEmpty ? call.peerName : '가족');
+    final phone = myId == 'counterpart' ? demoPhoneForMember(otherId) : '앱 안 통화';
     return RecentCallEntry(
       session: call,
       peerId: otherId,
       displayTitle: name,
       dialName: name,
-      dialPhone: '앱 안 통화',
+      dialPhone: phone.isNotEmpty ? phone : '앱 안 통화',
       direction: direction,
     );
   }

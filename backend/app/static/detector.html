@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>핑거벨 보이스피싱·스미싱 LLM RAG 감지 콘솔</title>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #3182f6;
+      --primary-dark: #063b9c;
+      --danger: #e11d48;
+      --danger-bg: #fff1f2;
+      --caution: #d97706;
+      --caution-bg: #fffbeb;
+      --safe: #059669;
+      --safe-bg: #ecfdf5;
+      --radius: 14px;
+      --shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    header {
+      background: linear-gradient(135deg, var(--primary-dark), var(--primary));
+      color: #fff;
+      padding: 24px 20px 28px;
+    }
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 18px; }
+    .hero-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand h1 { margin: 0 0 6px; font-size: 1.55rem; font-weight: 800; letter-spacing: -0.02em; }
+    .brand p { margin: 0; opacity: 0.92; font-size: 0.95rem; }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #4ade80; display: inline-block; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-top: 18px;
+    }
+    .kpi {
+      background: rgba(255, 255, 255, 0.13);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 12px;
+      padding: 12px 15px;
+    }
+    .kpi .k-label { font-size: 0.78rem; opacity: 0.86; }
+    .kpi .k-val { font-size: 1.32rem; font-weight: 800; margin-top: 2px; }
+    .kpi .k-sub { font-size: 0.76rem; opacity: 0.82; margin-top: 2px; }
+
+    main { padding: 20px 0 56px; }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 0.94rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .tab-btn.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+      box-shadow: 0 4px 12px rgba(49, 130, 246, 0.28);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: minmax(340px, 1fr) minmax(360px, 1.15fr);
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 1.08rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card h3 { margin: 14px 0 8px; font-size: 0.95rem; font-weight: 700; color: var(--text); }
+
+    label { display: block; font-size: 0.84rem; font-weight: 700; color: var(--muted); margin-bottom: 5px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .row > div { flex: 1; min-width: 140px; }
+    input[type="text"], select, textarea {
+      width: 100%;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font: inherit;
+      font-size: 0.94rem;
+      background: #fff;
+      color: var(--text);
+    }
+    textarea { min-height: 155px; resize: vertical; line-height: 1.6; }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(49, 130, 246, 0.16);
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 12px 0 14px;
+      flex-wrap: wrap;
+    }
+    .check-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+      margin: 0;
+    }
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 12px 20px;
+      font: inherit;
+      font-size: 0.96rem;
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 0.1s, opacity 0.15s;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.6; cursor: wait; }
+    .btn-primary { background: var(--primary); color: #fff; width: 100%; }
+    .btn-primary:hover { background: #1d6fe8; }
+    .btn-sm { padding: 7px 12px; font-size: 0.82rem; border-radius: 8px; background: #eef4ff; color: var(--primary-dark); border: 1px solid #cfe0ff; }
+    .btn-sm:hover { background: #dbe9ff; }
+
+    .sample-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      border-radius: 999px;
+      padding: 6px 11px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .chip:hover { border-color: var(--primary); background: #eff6ff; }
+    .chip.scam { border-color: #fecdd3; background: #fff1f2; color: #9f1239; }
+    .chip.safe { border-color: #a7f3d0; background: #ecfdf5; color: #065f46; }
+
+    .verdict-banner {
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 14px;
+      border: 1.5px solid transparent;
+    }
+    .verdict-banner.danger { background: var(--danger-bg); border-color: #fda4af; }
+    .verdict-banner.caution { background: var(--caution-bg); border-color: #fcd34d; }
+    .verdict-banner.low { background: var(--safe-bg); border-color: #6ee7b7; }
+    .v-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .v-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.9rem;
+      font-weight: 800;
+      color: #fff;
+    }
+    .danger .v-badge { background: var(--danger); }
+    .caution .v-badge { background: var(--caution); }
+    .low .v-badge { background: var(--safe); }
+    .v-score { font-size: 1.65rem; font-weight: 900; }
+    .danger .v-score { color: var(--danger); }
+    .caution .v-score { color: var(--caution); }
+    .low .v-score { color: var(--safe); }
+    .v-explain { margin: 10px 0 0; font-size: 0.98rem; font-weight: 700; color: var(--text); }
+    .v-meta { margin-top: 8px; font-size: 0.8rem; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .metric-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px; }
+    .m-box { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 10px; padding: 10px; text-align: center; }
+    .m-box .ml { font-size: 0.74rem; color: var(--muted); }
+    .m-box .mv { font-size: 1.05rem; font-weight: 800; margin-top: 2px; }
+
+    .list-clean { margin: 6px 0; padding-left: 18px; }
+    .list-clean li { margin-bottom: 5px; font-size: 0.9rem; }
+
+    .case-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      background: var(--surface-alt);
+      margin-bottom: 9px;
+    }
+    .case-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 5px; }
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      background: #e0ecff;
+      color: var(--primary-dark);
+    }
+    .tag.stat { background: #fef3c7; color: #92400e; }
+    .tag.normal { background: #d1fae5; color: #065f46; }
+    .sim-pill { font-size: 0.78rem; font-weight: 800; color: var(--primary-dark); }
+    .case-title { font-size: 0.88rem; font-weight: 700; margin-bottom: 4px; }
+    .case-excerpt { font-size: 0.83rem; color: var(--muted); word-break: keep-all; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { background: var(--surface-alt); font-weight: 700; color: var(--muted); }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .bar-wrap { background: #e2e8f0; border-radius: 999px; height: 9px; overflow: hidden; margin-top: 4px; }
+    .bar-fill { height: 100%; border-radius: 999px; background: var(--primary); }
+    .bar-fill.danger { background: var(--danger); }
+    .empty-state { text-align: center; padding: 42px 16px; color: var(--muted); font-size: 0.94rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <div class="hero-top">
+        <div class="brand">
+          <h1>핑거벨 보이스피싱·스미싱 LLM RAG 감지 콘솔</h1>
+          <p>금융감독원 실제 사기 통화(KorCCVi 10종 데이터셋) + 공공데이터포털 경찰청 공식 통계 기반 실시간 하이브리드 RAG 탐지 시스템</p>
+        </div>
+        <div class="status-pill" id="statusPill"><span class="dot"></span> RAG 엔진 불러오는 중...</div>
+      </div>
+      <div class="kpi-grid" id="kpiGrid">
+        <div class="kpi"><div class="k-label">인덱싱된 RAG 지식 문서</div><div class="k-val" id="kpiDocs">-</div><div class="k-sub" id="kpiDocsSub">KorCCVi + 스미싱 + 경찰청 통계</div></div>
+        <div class="kpi"><div class="k-label">2025년 보이스피싱 총 피해액</div><div class="k-val" id="kpiDamage">-</div><div class="k-sub" id="kpiDamageSub">경찰청 공식 통계 (data.go.kr)</div></div>
+        <div class="kpi"><div class="k-label">2025년 기관사칭형 피해액</div><div class="k-val" id="kpiImp">-</div><div class="k-sub" id="kpiImpSub">건당 평균 피해액 기준</div></div>
+        <div class="kpi"><div class="k-label">2025년 스미싱·메신저피싱</div><div class="k-val" id="kpiSmish">-</div><div class="k-sub" id="kpiSmishSub">정보탈취 연계형 범죄 현황</div></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="analyze">1. 실시간 LLM RAG 탐지</button>
+      <button class="tab-btn" data-tab="search">2. RAG 지식베이스 검색</button>
+      <button class="tab-btn" data-tab="stats">3. 경찰청 공식 통계 · 데이터셋 현황</button>
+    </div>
+
+    <!-- TAB 1: ANALYZE -->
+    <section class="tab-panel active" id="tab-analyze">
+      <div class="grid-2">
+        <div class="card">
+          <h2>통화 전사문 · 문자 입력 <span style="font-size:0.78rem;color:var(--muted);font-weight:600;">규칙 1차 + 하이브리드 RAG + LLM 최종</span></h2>
+          <label>실제 사례 · 시연 샘플 바로 채우기</label>
+          <div class="sample-chips" id="sampleChips"></div>
+
+          <div class="row">
+            <div>
+              <label for="channelSel">분석 채널</label>
+              <select id="channelSel">
+                <option value="auto">자동 판별 (통화/문자)</option>
+                <option value="call">통화 전사문 (보이스피싱)</option>
+                <option value="sms">문자 메시지 (스미싱)</option>
+              </select>
+            </div>
+            <div>
+              <label for="senderPhone">발신 번호 (선택)</label>
+              <input type="text" id="senderPhone" placeholder="예: 02-0000-1332 / 070-..." />
+            </div>
+          </div>
+
+          <label for="inputText">분석할 통화 내용 또는 문자 본문</label>
+          <textarea id="inputText" placeholder="의심스러운 통화 내용이나 문자 본문을 입력하거나 위의 실제 사례 버튼을 눌러 보세요."></textarea>
+
+          <div class="toggle-row">
+            <label class="check-label">
+              <input type="checkbox" id="useLlmChk" checked />
+              OpenRouter LLM + RAG 최종 판정 사용 (끄면 로컬 하이브리드 RAG+규칙만 실행)
+            </label>
+            <button type="button" class="btn-sm" id="clearBtn">입력 지우기</button>
+          </div>
+
+          <button type="button" class="btn btn-primary" id="analyzeBtn">보이스피싱·스미싱 LLM RAG 정밀 분석</button>
+        </div>
+
+        <div class="card" id="resultCard">
+          <h2>탐지 결과 및 RAG 근거</h2>
+          <div class="empty-state" id="resultEmpty">
+            왼쪽에서 통화 전사문이나 문자를 입력하고 <strong>정밀 분석</strong>을 누르면,<br/>
+            유사한 실제 금융감독원 보이스피싱 사례(KorCCVi)와 경찰청 공식 통계를 검색해 종합 판정을 보여 드립니다.
+          </div>
+          <div id="resultBody" style="display:none;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SEARCH -->
+    <section class="tab-panel" id="tab-search">
+      <div class="card">
+        <h2>하이브리드 RAG 지식베이스 직접 검색 (Word TF-IDF + Char n-gram + SVD 밀집 벡터)</h2>
+        <div class="row">
+          <div style="flex:3;">
+            <label for="searchQuery">검색 문장 또는 수법 키워드</label>
+            <input type="text" id="searchQuery" placeholder="예: 신용평점을 높이려면 기존 대출을 팀장 개인계좌로 상환하셔야 합니다" />
+          </div>
+          <div style="flex:1;">
+            <label for="searchChannel">채널 가중치</label>
+            <select id="searchChannel">
+              <option value="auto">전체</option>
+              <option value="call">통화 중심</option>
+              <option value="sms">문자·스미싱 중심</option>
+            </select>
+          </div>
+        </div>
+        <div class="toggle-row">
+          <label class="check-label"><input type="checkbox" id="includeNormalChk" checked /> 정상 통화 대조군(AI Hub)도 함께 보기</label>
+          <button type="button" class="btn btn-primary" style="width:auto;padding:10px 24px;" id="searchBtn">지식베이스 검색</button>
+        </div>
+        <div id="searchResults"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: STATS -->
+    <section class="tab-panel" id="tab-stats">
+      <div class="grid-2">
+        <div class="card">
+          <h2>연도별 보이스피싱 현황 (경찰청 #15063815)</h2>
+          <div id="vpStatsTable"></div>
+        </div>
+        <div class="card">
+          <h2>정보탈취 연계형 범죄 현황 (스미싱·메신저피싱 #15158413)</h2>
+          <div id="itStatsTable"></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h2>시도청별 보이스피싱 피해금액 상위 10곳 (2023~2025, 억원)</h2>
+          <div id="regStatsTable"></div>
+        </div>
+        <div class="card">
+          <h2>적용된 10개 데이터셋 및 RAG 인덱싱 현황</h2>
+          <div id="datasetTable"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const esc = (s) => String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+    const LEVEL_TEXT = { danger: "위험 (보이스피싱·스미싱 강력 의심)", caution: "주의 (사기 의심 징후 감지)", low: "낮음 (일반 대화·정상 문자)" };
+    const SOURCE_TEXT = { llm_rag: "OpenRouter LLM + RAG", llm: "OpenRouter LLM", rag: "로컬 하이브리드 RAG", rule: "1차 규칙", rule_fallback: "규칙+RAG 대체 판정" };
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    async function loadInit() {
+      try {
+        const [statsRes, samplesRes] = await Promise.all([
+          fetch("/api/v1/rag/stats").then((r) => r.json()),
+          fetch("/api/v1/rag/samples").then((r) => r.json()),
+        ]);
+        renderStats(statsRes);
+        renderSamples(samplesRes.samples || []);
+      } catch (e) {
+        document.getElementById("statusPill").textContent = "RAG 상태 조회 실패";
+      }
+    }
+
+    function renderStats(data) {
+      const pill = document.getElementById("statusPill");
+      if (data.ready) {
+        const tot = (data.counts?.total_indexed || 0).toLocaleString();
+        pill.innerHTML = `<span class="dot"></span> RAG 활성 · ${esc(tot)}건 색인 완료`;
+        document.getElementById("kpiDocs").textContent = `${tot}건`;
+        document.getElementById("kpiDocsSub").textContent = `피싱 ${(data.counts?.phishing_docs || 0).toLocaleString()} · 정상 ${(data.counts?.normal_docs || 0).toLocaleString()} · 통계 ${data.counts?.stat_docs || 0}`;
+      } else {
+        pill.innerHTML = `<span class="dot" style="background:#f59e0b"></span> RAG 인덱스 미로드`;
+      }
+
+      const hl = data.official_stats?.highlights || {};
+      if (hl.total_damage_eok_latest) {
+        document.getElementById("kpiDamage").textContent = `${Number(hl.total_damage_eok_latest).toLocaleString()}억 원`;
+        document.getElementById("kpiDamageSub").textContent = `${hl.latest_year}년 총 ${Number(hl.total_cases_latest).toLocaleString()}건 발생`;
+      }
+      if (hl.impersonation_damage_eok_latest) {
+        document.getElementById("kpiImp").textContent = `${Number(hl.impersonation_damage_eok_latest).toLocaleString()}억 원`;
+        document.getElementById("kpiImpSub").textContent = `${Number(hl.impersonation_cases_latest).toLocaleString()}건 · 건당 약 ${Number(hl.impersonation_avg_damage_manwon).toLocaleString()}만 원`;
+      }
+      if (hl.smishing_cases_latest !== undefined) {
+        document.getElementById("kpiSmish").textContent = `${Number(hl.smishing_cases_latest).toLocaleString()}건`;
+        document.getElementById("kpiSmishSub").textContent = `스미싱 ${Number(hl.smishing_cases_latest).toLocaleString()}건 · 메신저피싱 ${Number(hl.messenger_cases_latest || 0).toLocaleString()}건`;
+      }
+
+      // 1. Voice phishing yearly table
+      const vp = data.official_stats?.voice_phishing_yearly || [];
+      const maxDmg = Math.max(1, ...vp.map((x) => x.total_damage_eok || 0));
+      document.getElementById("vpStatsTable").innerHTML = vp.length ? `
+        <table>
+          <thead><tr><th>연도</th><th class="num">기관사칭(건)</th><th class="num">기관사칭(억)</th><th class="num">대출사기(건)</th><th class="num">총 피해액(억)</th></tr></thead>
+          <tbody>
+            ${vp.slice().reverse().map((r) => `
+              <tr>
+                <td><strong>${esc(r.year)}</strong></td>
+                <td class="num">${r.impersonation_cases.toLocaleString()}</td>
+                <td class="num" style="color:var(--danger);font-weight:700;">${r.impersonation_damage_eok.toLocaleString()}</td>
+                <td class="num">${r.loan_fraud_cases.toLocaleString()}</td>
+                <td class="num">
+                  <strong>${r.total_damage_eok.toLocaleString()}</strong>
+                  <div class="bar-wrap"><div class="bar-fill ${r.year === '2025' ? 'danger' : ''}" style="width:${Math.round(r.total_damage_eok / maxDmg * 100)}%"></div></div>
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>` : "<p class='empty-state'>통계 데이터가 없습니다.</p>";
+
+      // 2. Info theft table
+      const it = data.official_stats?.info_theft_yearly || [];
+      document.getElementById("itStatsTable").innerHTML = it.length ? `
+        <table>
+          <thead><tr><th>연도</th><th class="num">스미싱</th><th class="num">메신저피싱</th><th class="num">몸캠피싱</th><th class="num">기타 정보탈취</th></tr></thead>
+          <tbody>
+            ${it.slice().reverse().map((r) => `
+              <tr>
+                <td><strong>${esc(r.year)}</strong></td>
+                <td class="num" style="font-weight:700;color:var(--primary-dark);">${(r.smishing_cases || 0).toLocaleString()}</td>
+                <td class="num">${(r.messenger_cases || 0).toLocaleString()}</td>
+                <td class="num">${(r.bodycam_cases || 0).toLocaleString()}</td>
+                <td class="num">${(r.other_cases || 0).toLocaleString()}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>` : "<p class='empty-state'>통계 데이터가 없습니다.</p>";
+
+      // 3. Regional table
+      const reg = (data.official_stats?.regional_damage_eok || []).slice(0, 10);
+      const maxReg = Math.max(1, ...reg.map((x) => x.y2025 || 0));
+      document.getElementById("regStatsTable").innerHTML = reg.length ? `
+        <table>
+          <thead><tr><th>시도청</th><th class="num">2023년</th><th class="num">2024년</th><th class="num">2025년(억)</th></tr></thead>
+          <tbody>
+            ${reg.map((r) => `
+              <tr>
+                <td><strong>${esc(r.region)}</strong></td>
+                <td class="num">${r.y2023.toLocaleString()}</td>
+                <td class="num">${r.y2024.toLocaleString()}</td>
+                <td class="num">
+                  <strong>${r.y2025.toLocaleString()}</strong>
+                  <div class="bar-wrap"><div class="bar-fill" style="width:${Math.round(r.y2025 / maxReg * 100)}%"></div></div>
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>` : "<p class='empty-state'>지역 통계 데이터가 없습니다.</p>";
+
+      // 4. Datasets table
+      const ds = data.manifest?.datasets || [];
+      document.getElementById("datasetTable").innerHTML = ds.length ? `
+        <table>
+          <thead><tr><th>#</th><th>데이터 파일</th><th>역할</th></tr></thead>
+          <tbody>
+            ${ds.sort((a, b) => (a.no || 99) - (b.no || 99)).map((d) => `
+              <tr>
+                <td>${esc(d.no)}</td>
+                <td><strong>${esc(d.file)}</strong></td>
+                <td style="color:var(--muted);">${esc(d.role)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>` : "<p class='empty-state'>데이터셋 매니페스트가 없습니다.</p>";
+    }
+
+    function renderSamples(samples) {
+      const box = document.getElementById("sampleChips");
+      box.innerHTML = "";
+      samples.forEach((s) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const isSafe = s.kind.includes("normal");
+        btn.className = "chip " + (isSafe ? "safe" : "scam");
+        btn.textContent = `[${s.channel === "sms" ? "문자" : "통화"}] ${s.title.slice(0, 26)}`;
+        btn.title = s.label + " · " + s.title;
+        btn.addEventListener("click", () => {
+          document.getElementById("channelSel").value = s.channel || "auto";
+          document.getElementById("senderPhone").value = s.sender_phone || "";
+          document.getElementById("inputText").value = s.text || "";
+        });
+        box.appendChild(btn);
+      });
+    }
+
+    async function runAnalyze() {
+      const text = document.getElementById("inputText").value.trim();
+      if (!text) { alert("분석할 통화 내용이나 문자 본문을 입력해 주세요."); return; }
+      const btn = document.getElementById("analyzeBtn");
+      btn.disabled = true;
+      btn.textContent = "LLM RAG 분석 중...";
+      try {
+        const res = await fetch("/api/v1/phishing/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            channel: document.getElementById("channelSel").value,
+            sender_phone: document.getElementById("senderPhone").value.trim() || null,
+            use_llm: document.getElementById("useLlmChk").checked,
+            top_k: 5,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error?.message || "분석 요청 실패");
+        renderAnalyzeResult(data);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "보이스피싱·스미싱 LLM RAG 정밀 분석";
+      }
+    }
+
+    function renderAnalyzeResult(data) {
+      document.getElementById("resultEmpty").style.display = "none";
+      const body = document.getElementById("resultBody");
+      body.style.display = "block";
+      const v = data.verdict;
+      const rag = data.rag_analysis || {};
+      const rule = data.rule_analysis || {};
+      const llm = data.llm_meta || {};
+      const lvl = v.level || "low";
+
+      body.innerHTML = `
+        <div class="verdict-banner ${esc(lvl)}">
+          <div class="v-head">
+            <span class="v-badge">${esc(LEVEL_TEXT[lvl] || lvl)}</span>
+            <span class="v-score">${esc(v.risk_score)}점 <span style="font-size:0.85rem;font-weight:600;color:var(--muted);">/ 99</span></span>
+          </div>
+          <div class="v-explain">${esc(v.explanation)}</div>
+          <div class="v-meta">
+            <span>유형: <strong>${esc(v.phishing_type_label || "일반")}</strong></span>
+            <span>채널: <strong>${data.channel === "sms" ? "문자(스미싱)" : "통화(보이스피싱)"}</strong></span>
+            <span>판정 엔진: <strong>${esc(SOURCE_TEXT[v.source] || v.source)}</strong></span>
+            <span>RAG 지연: <strong>${esc(rag.latency_ms ?? 0)}ms</strong></span>
+          </div>
+        </div>
+
+        <div class="metric-grid">
+          <div class="m-box"><div class="ml">피싱 사례 유사도</div><div class="mv">${Math.round((rag.phishing_similarity || 0) * 100)}%</div></div>
+          <div class="m-box"><div class="ml">정상 통화 유사도</div><div class="mv">${Math.round((rag.normal_similarity || 0) * 100)}%</div></div>
+          <div class="m-box"><div class="ml">KorCCVi 사기 확률</div><div class="mv">${Math.round((rag.ml_probability || 0) * 100)}%</div></div>
+        </div>
+
+        <h3>핵심 탐지 근거</h3>
+        <ul class="list-clean">
+          ${(v.reasons || []).length ? v.reasons.map((r) => `<li>${esc(r)}</li>`).join("") : "<li>특이 사기 의심 표현이 발견되지 않았습니다.</li>"}
+        </ul>
+
+        ${(rule.links?.length || rule.phones?.length) ? `
+          <h3>추출된 위험 요소 (1차 규칙: ${esc(rule.level)})</h3>
+          <div style="font-size:0.85rem;color:var(--muted);">
+            ${rule.links?.length ? `<div>차단 대상 링크: <code>${esc(rule.links.join(", "))}</code></div>` : ""}
+            ${rule.phones?.length ? `<div>포함된 전화번호: <code>${esc(rule.phones.join(", "))}</code></div>` : ""}
+          </div>` : ""}
+
+        <h3>권고 대응 수칙</h3>
+        <ul class="list-clean">
+          ${(v.recommended_actions || []).map((a) => `<li>${esc(a)}</li>`).join("")}
+        </ul>
+
+        <h3>RAG 검색 근거 · 유사 실제 보이스피싱·스미싱 사례 (Top ${(rag.matched_cases || []).length})</h3>
+        ${(rag.matched_cases || []).map((m) => `
+          <div class="case-item">
+            <div class="case-head">
+              <span class="tag">${esc(m.category_label)}</span>
+              <span class="sim-pill">유사도 ${Math.round((m.similarity || 0) * 100)}% · ${esc(m.source)}</span>
+            </div>
+            <div class="case-title">${esc(m.title)}</div>
+            <div class="case-excerpt">${esc(m.excerpt)}</div>
+          </div>
+        `).join("")}
+
+        ${(rag.matched_stats || []).length ? `
+          <h3>연계된 경찰청 공식 통계 (공공데이터포털 data.go.kr)</h3>
+          ${rag.matched_stats.map((s) => `
+            <div class="case-item">
+              <div class="case-head">
+                <span class="tag stat">공식 통계</span>
+                <span class="sim-pill">${esc(s.source)}</span>
+              </div>
+              <div class="case-title">${esc(s.title)}</div>
+              <div class="case-excerpt">${esc(s.excerpt)}</div>
+            </div>
+          `).join("")}` : ""}
+      `;
+    }
+
+    async function runSearch() {
+      const q = document.getElementById("searchQuery").value.trim();
+      if (!q) return;
+      const box = document.getElementById("searchResults");
+      box.innerHTML = "<p class='empty-state'>검색 중...</p>";
+      const res = await fetch("/api/v1/rag/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: q,
+          channel: document.getElementById("searchChannel").value,
+          top_k: 6,
+          include_normal: document.getElementById("includeNormalChk").checked,
+          include_stats: true,
+        }),
+      });
+      const data = await res.json();
+      box.innerHTML = `
+        <p style="font-size:0.84rem;color:var(--muted);">검색 지연: <strong>${esc(data.latency_ms)}ms</strong></p>
+        <h3>유사 피싱 사례 (${(data.cases || []).length}건)</h3>
+        ${(data.cases || []).map((m) => `
+          <div class="case-item">
+            <div class="case-head">
+              <span class="tag">${esc(m.category_label)}</span>
+              <span class="sim-pill">종합 ${Math.round(m.similarity * 100)}% (단어 ${Math.round(m.word_sim * 100)}% · 문자 ${Math.round(m.char_sim * 100)}% · 의미 ${Math.round(m.dense_sim * 100)}%)</span>
+            </div>
+            <div class="case-title">${esc(m.title)} <span style="font-weight:500;color:var(--muted);">(${esc(m.source)})</span></div>
+            <div class="case-excerpt">${esc(m.excerpt)}</div>
+          </div>
+        `).join("")}
+        ${(data.normal || []).length ? `
+          <h3>정상 통화 대조군 (${data.normal.length}건)</h3>
+          ${data.normal.map((m) => `
+            <div class="case-item">
+              <div class="case-head">
+                <span class="tag normal">정상 대조군</span>
+                <span class="sim-pill">유사도 ${Math.round(m.similarity * 100)}% · ${esc(m.source)}</span>
+              </div>
+              <div class="case-excerpt">${esc(m.excerpt)}</div>
+            </div>
+          `).join("")}` : ""}
+        ${(data.stats || []).length ? `
+          <h3>관련 경찰청 공식 통계</h3>
+          ${data.stats.map((s) => `
+            <div class="case-item">
+              <div class="case-head"><span class="tag stat">공식 통계</span><span class="sim-pill">${esc(s.source)}</span></div>
+              <div class="case-title">${esc(s.title)}</div>
+              <div class="case-excerpt">${esc(s.excerpt)}</div>
+            </div>
+          `).join("")}` : ""}
+      `;
+    }
+
+    document.getElementById("analyzeBtn").addEventListener("click", runAnalyze);
+    document.getElementById("searchBtn").addEventListener("click", runSearch);
+    document.getElementById("searchQuery").addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      document.getElementById("inputText").value = "";
+      document.getElementById("senderPhone").value = "";
+    });
+    loadInit();
+  </script>
+</body>
+</html>

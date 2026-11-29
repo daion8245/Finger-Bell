@@ -13,6 +13,7 @@ import 'sms_format.dart';
 class SmsBubble extends StatefulWidget {
   final SmsMessage message;
   final DateTime? now;
+  final bool showRiskWarnings;
   final ValueChanged<String> onTapLink;
   final ValueChanged<String>? onTapPhone;
   final VoidCallback? onCallGuardian;
@@ -21,6 +22,7 @@ class SmsBubble extends StatefulWidget {
     super.key,
     required this.message,
     this.now,
+    this.showRiskWarnings = true,
     required this.onTapLink,
     this.onTapPhone,
     this.onCallGuardian,
@@ -167,7 +169,8 @@ class _SmsBubbleState extends State<SmsBubble> {
         );
 
         final hasPreviews = previewLinks.isNotEmpty || previewPhones.isNotEmpty;
-        if (!hasPreviews && !widget.message.hasWarning) {
+        final showWarning = widget.showRiskWarnings && widget.message.hasWarning;
+        if (!hasPreviews && !showWarning) {
           return bubble;
         }
 
@@ -217,7 +220,7 @@ class _SmsBubbleState extends State<SmsBubble> {
                 ),
               ),
             ],
-            if (widget.message.hasWarning) ...[
+            if (showWarning) ...[
               const SizedBox(height: 8),
               _SmsWarningCard(
                 message: widget.message,

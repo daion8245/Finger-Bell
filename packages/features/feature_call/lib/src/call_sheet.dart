@@ -220,6 +220,7 @@ class _CallSheetState extends State<CallSheet> {
 
   void _onFamilyEvent(FamilyEvent e) {
     if (!mounted) return;
+    if (widget.localParticipantId == 'counterpart') return;
     if (e.type == 'call_warning' && (e.callId == null || _callId == null || e.callId == _callId)) {
       final exp = (e.explanation?.isNotEmpty ?? false)
           ? e.explanation!
@@ -289,7 +290,7 @@ class _CallSheetState extends State<CallSheet> {
       );
     }
 
-    if (call.isDanger) {
+    if (call.isDanger && widget.localParticipantId != 'counterpart') {
       final exp = call.warningExplanation.isNotEmpty
           ? call.warningExplanation
           : '기관을 사칭하거나 적금 해지·안전계좌 이체를 요구하는 보이스피싱 의심 통화예요. 지금 바로 통화를 끊으세요.';
@@ -465,6 +466,21 @@ class _CallSheetState extends State<CallSheet> {
           final m = state.snapshot?.memberOrNull(effectiveCallerId);
           peerName = m?.label ?? ((call?.peerName.isNotEmpty ?? false) ? call!.peerName : '가족');
           peerPhone = '';
+        } else if (widget.localParticipantId == 'counterpart' &&
+            (effectiveCalleeId == 'senior' || effectiveCalleeId == 'child')) {
+          final m = state.snapshot?.memberOrNull(effectiveCalleeId);
+          peerName = m?.label ?? '어르신';
+          peerPhone = effectiveCalleeId == 'senior' ? '010-0000-0001' : '010-0000-0002';
+        } else if (widget.localParticipantId == 'counterpart' &&
+            (effectiveCallerId == 'senior' || effectiveCallerId == 'child')) {
+          final m = state.snapshot?.memberOrNull(effectiveCallerId);
+          peerName = m?.label ?? '어르신';
+          peerPhone = effectiveCallerId == 'senior' ? '010-0000-0001' : '010-0000-0002';
+        } else if (widget.localParticipantId == 'counterpart' &&
+            (effectiveCalleeId == 'guardian' || effectiveCallerId == 'guardian')) {
+          final g = state.snapshot?.guardian;
+          peerName = g != null && g.name.isNotEmpty ? '보호자 ${g.name}' : '보호자';
+          peerPhone = g != null && g.phone.isNotEmpty ? g.phone : '';
         } else {
           peerName = (call?.peerName.isNotEmpty ?? false)
               ? call!.peerName
@@ -475,7 +491,8 @@ class _CallSheetState extends State<CallSheet> {
           peerPhone = rawPhone == '앱 안 통화' ? '' : rawPhone;
         }
 
-        final hasWarning = (call?.isDanger ?? false) || _eventWarningExplanation != null;
+        final hasWarning = widget.localParticipantId != 'counterpart' &&
+            ((call?.isDanger ?? false) || _eventWarningExplanation != null);
         final warningExplanation = (call?.warningExplanation.isNotEmpty ?? false)
             ? call!.warningExplanation
             : (_eventWarningExplanation ??

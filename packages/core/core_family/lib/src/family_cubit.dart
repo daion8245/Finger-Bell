@@ -79,6 +79,9 @@ class FamilyCubit extends Cubit<FamilyState> {
   Stream<Map<String, dynamic>> get rtcSignals => _repo.rtcSignals;
   void sendRtcSignal(Map<String, dynamic> signal) => _repo.sendRtcSignal(signal);
 
+  /// 안드로이드 백그라운드 복귀 시 멈춘 WebSocket을 즉시 새 연결로 교체합니다.
+  void reconnectRealtime() => _repo.reconnect();
+
   /// 서버 기준 현재 시각.
   DateTime now() => DateTime.now().add(state.skew);
 

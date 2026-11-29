@@ -4,6 +4,7 @@ param(
     [string]$Emulator = 'Medium_Phone_API_37.0',
     [ValidateRange(1024, 65535)]
     [int]$ApiPort = 8765,
+    [string]$ApiUrl = '',
     [switch]$BuildOnly,
     [switch]$NoResident
 )
@@ -84,19 +85,23 @@ try {
         }
 
         $defineArguments = @()
-        # Use the local API URL when configured, or fall back to localhost.
-        $useConfig = $false
-        if (Test-Path -LiteralPath $configPath) {
-            try {
-                $useConfig = [bool](Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json).FINGERBELL_API_URL
-            } catch {
-                $useConfig = $false
-            }
-        }
-        if ($useConfig) {
-            $defineArguments += "--dart-define-from-file=$configPath"
+        if (-not [string]::IsNullOrWhiteSpace($ApiUrl)) {
+            $defineArguments += "--dart-define=FINGERBELL_API_URL=$ApiUrl"
         } else {
-            $defineArguments += "--dart-define=FINGERBELL_API_URL=http://127.0.0.1:$ApiPort"
+            # Use the local API URL when configured, or fall back to localhost.
+            $useConfig = $false
+            if (Test-Path -LiteralPath $configPath) {
+                try {
+                    $useConfig = [bool](Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json).FINGERBELL_API_URL
+                } catch {
+                    $useConfig = $false
+                }
+            }
+            if ($useConfig) {
+                $defineArguments += "--dart-define-from-file=$configPath"
+            } else {
+                $defineArguments += "--dart-define=FINGERBELL_API_URL=http://127.0.0.1:$ApiPort"
+            }
         }
         $total = [Diagnostics.Stopwatch]::StartNew()
         foreach ($app in @(

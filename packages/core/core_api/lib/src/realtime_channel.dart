@@ -22,12 +22,34 @@ class RealtimeChannel {
   bool _isConnected = false;
   bool _disposed = false;
 
-  RealtimeChannel(this.uri, {SocketConnector? connector, this.pingInterval = const Duration(seconds: 25)})
+  RealtimeChannel(this.uri, {SocketConnector? connector, this.pingInterval = const Duration(seconds: 10)})
     : _connect = connector ?? WebSocketChannel.connect;
 
   Stream<Map<String, dynamic>> get events => _events.stream;
   Stream<bool> get connection => _connected.stream;
   bool get isConnected => _isConnected;
+
+  /// 백그라운드 복귀 등으로 소켓이 멈췄을 때 기존 연결을 닫고 즉시 새로 연결합니다.
+  void reconnect() {
+    if (_disposed) return;
+    _retry?.cancel();
+    _retry = null;
+    _ping?.cancel();
+    _ping = null;
+    final oldSub = _sub;
+    _sub = null;
+    final oldChannel = _channel;
+    _channel = null;
+    _attempt = 0;
+    _setConnected(false);
+    if (oldSub != null) unawaited(oldSub.cancel());
+    if (oldChannel != null) {
+      try {
+        unawaited(oldChannel.sink.close());
+      } catch (_) {}
+    }
+    connect();
+  }
 
   void connect() {
     if (_disposed || _channel != null) return;

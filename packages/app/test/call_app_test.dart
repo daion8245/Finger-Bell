@@ -502,4 +502,63 @@ void main() {
     expect(tester.getSize(find.text('종료')).height, greaterThan(0));
     expect(find.byType(CallSheet), findsOneWidget);
   });
+
+  testWidgets('CallApp in externalPhone mode dials senior via keypad, link, and answers incoming call without CounterpartSheet', (tester) async {
+    final (repo, family, _) = await _pumpCallApp(
+      tester,
+      prefs: {'externalPhone': true},
+    );
+
+    // 1. 키패드로 어르신 번호(010-0000-0001) 발신 -> callerId=counterpart, calleeId=senior
+    await _tapDialDigits(tester, '01000000001');
+    await tester.tap(find.byKey(const ValueKey('dial-call-button')));
+    await _settle(tester);
+
+    expect(repo.calls, contains('startCall:counterpart:senior:02-0000-1332'));
+    expect(find.byType(CallSheet), findsOneWidget);
+    expect(find.byType(CounterpartSheet), findsNothing);
+    expect(find.text('어머니 김순자'), findsOneWidget);
+
+    await tester.tap(find.text('종료'));
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await _settle(tester);
+    expect(find.byType(CallSheet), findsNothing);
+
+    // 2. 문자 앱에서 보낸 딥링크(peer=senior)로 발신 시 정상 연결
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      AppLinks.channel.name,
+      AppLinks.channel.codec.encodeMethodCall(
+        const MethodCall('onLink', 'fingerbell://call/dial?peer=senior&phone=02-0000-1332'),
+      ),
+      (_) {},
+    );
+    await _settle(tester);
+    expect(find.byType(CallSheet), findsOneWidget);
+    expect(family.state.data.activeCall?.callerId, 'counterpart');
+    expect(family.state.data.activeCall?.calleeId, 'senior');
+    expect(family.state.data.activeCall?.peerPhone, '02-0000-1332');
+
+    await tester.tap(find.text('종료'));
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await _settle(tester);
+
+    // 3. 어르신이 counterpart로 건 수신 전화를 일반 전화 화면에서 받기
+    final incoming = await repo.startCall(
+      callerId: 'senior',
+      calleeId: 'counterpart',
+      peerPhone: '02-0000-1332',
+      peerName: '외부 발신',
+    );
+    repo.emitEvent(FamilyEvent(type: 'call', callId: incoming.id, memberId: 'senior'));
+    await _settle(tester);
+    expect(find.byType(CallSheet), findsOneWidget);
+    expect(find.text('받기'), findsOneWidget);
+    expect(find.text('어머니 김순자'), findsOneWidget);
+
+    await tester.tap(find.text('받기'));
+    await _settle(tester);
+    expect(repo.calls, contains('answerCall:${incoming.id}'));
+  });
 }

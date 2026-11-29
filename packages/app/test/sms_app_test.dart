@@ -395,4 +395,41 @@ void main() {
 
     expect(find.text('사기 의심 문자'), findsOneWidget);
   });
+
+  testWidgets('SmsApp allows composing and sending SMS in both externalPhone and guardian/senior roles', (tester) async {
+    final opened = <Uri>[];
+    final (repo, _, _) = await _pumpSmsApp(
+      tester,
+      prefs: {'externalPhone': true},
+      openedLinks: opened,
+      snapshot: demoSnapshotJson(seniorSmsMessages: [normalSmsJson(), scamSmsJson()]),
+    );
+
+    // 1. 외부 상대 역할에서 경고 카드 숨김 + 새 메시지 작성 전송
+    expect(find.text('위험'), findsNothing);
+    expect(find.byKey(const ValueKey('sms-compose-button')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sms-compose-button')));
+    await _settle(tester);
+
+    await tester.enterText(find.byKey(const ValueKey('sms-compose-body')), '안부 확인 문자입니다');
+    await tester.tap(find.byKey(const ValueKey('sms-compose-send')));
+    await _settle(tester);
+
+    expect(repo.calls.any((c) => c.startsWith('receiveSms:senior:')), isTrue);
+  });
+
+  testWidgets('SmsApp allows guardian to compose and send SMS to senior', (tester) async {
+    final (repo2, _, _) = await _pumpSmsApp(
+      tester,
+      prefs: {'persona': 'guardian'},
+      snapshot: demoSnapshotJson(seniorSmsMessages: [normalSmsJson()]),
+    );
+    expect(find.byKey(const ValueKey('sms-compose-button')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sms-compose-button')));
+    await _settle(tester);
+    await tester.enterText(find.byKey(const ValueKey('sms-compose-body')), '엄마 잘 지내세요?');
+    await tester.tap(find.byKey(const ValueKey('sms-compose-send')));
+    await _settle(tester);
+    expect(repo2.calls.any((c) => c.startsWith('receiveSms:senior:')), isTrue);
+  });
 }

@@ -66,6 +66,7 @@ class ShellState {
 
   bool get isGuardian => persona == Persona.guardian;
   String? get memberId => persona.memberId;
+  String get callParticipantId => prefs.externalPhone ? 'counterpart' : persona.name;
 
   ShellState copyWith({
     Persona? persona,

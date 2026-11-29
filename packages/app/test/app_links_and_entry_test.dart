@@ -122,6 +122,26 @@ void main() {
       expect(toCounterpart?.peerId, 'counterpart');
       expect(toCounterpart?.phone, '02-0000-1332');
 
+      // 외부 상대 전화기 역할(externalPhone=true)에서는 어르신·아이·보호자로 발신 가능하고 counterpart 자기 호출은 거부합니다.
+      final extToSenior = AppLinks.parseCallLink(
+        Uri.parse('fingerbell://call/dial?peer=senior&phone=02-0000-1332'),
+        localPersona: Persona.senior,
+        externalPhone: true,
+        snapshot: snapshot,
+      );
+      expect(extToSenior?.kind, CallLinkKind.dial);
+      expect(extToSenior?.peerId, 'senior');
+      expect(extToSenior?.phone, '02-0000-1332');
+      expect(
+        AppLinks.parseCallLink(
+          Uri.parse('fingerbell://call/dial?peer=counterpart&phone=02-0000-1332'),
+          localPersona: Persona.senior,
+          externalPhone: true,
+          snapshot: snapshot,
+        )?.kind,
+        CallLinkKind.home,
+      );
+
       final counterpartScreen = AppLinks.parseCallLink(
         Uri.parse('fingerbell://call/counterpart'),
         localPersona: Persona.senior,

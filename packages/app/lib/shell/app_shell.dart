@@ -58,6 +58,9 @@ class _AppShellState extends State<AppShell>
     _lifecycleState = state;
     if (state == AppLifecycleState.resumed) {
       final family = context.read<FamilyCubit>();
+      if (!family.isClosed) {
+        family.reconnectRealtime();
+      }
       if (family.state.status != FamilyStatus.loading && !family.isClosed) {
         unawaited(
           family.refresh().then((_) {
@@ -100,8 +103,8 @@ class _AppShellState extends State<AppShell>
       _shownIncomingCallKey = null;
       return;
     }
-    final persona = context.read<ShellCubit>().state.persona;
-    final myId = persona.name;
+    final shellState = context.read<ShellCubit>().state;
+    final myId = shellState.callParticipantId;
     if (activeCall.calleeId != myId) return;
     final key = '${activeCall.id}:$myId';
     if (_shownIncomingCallKey == key) return;
@@ -110,12 +113,12 @@ class _AppShellState extends State<AppShell>
       if (!mounted || !_isForeground) return;
       final currentCall = familyCubit.state.snapshot?.activeCall;
       final shell = context.read<ShellCubit>();
-      final currentPersona = shell.state.persona;
+      final currentId = shell.state.callParticipantId;
       if (currentCall == null ||
           currentCall.id != activeCall.id ||
           !currentCall.isRinging ||
           familyCubit.isCallEnding(currentCall.id) ||
-          currentCall.calleeId != currentPersona.name) {
+          currentCall.calleeId != currentId) {
         return;
       }
       unawaited(AppLinks.openIncomingCall(shell, callId: currentCall.id));
@@ -127,6 +130,7 @@ class _AppShellState extends State<AppShell>
   void _onEvent(FamilyEvent e) {
     if (!mounted) return;
     final shell = context.read<ShellCubit>();
+    if (shell.state.prefs.externalPhone && e.type != 'reset') return;
     final persona = shell.state.persona;
     switch (e.type) {
       case 'reset':
@@ -236,7 +240,9 @@ class _AppShellState extends State<AppShell>
           },
         ),
         BlocListener<ShellCubit, ShellState>(
-          listenWhen: (a, b) => a.persona != b.persona && a.closeSheetsTick == b.closeSheetsTick,
+          listenWhen: (a, b) =>
+              (a.persona != b.persona || a.prefs.externalPhone != b.prefs.externalPhone) &&
+              a.closeSheetsTick == b.closeSheetsTick,
           listener: (_, _) => _maybeShowIncomingCall(),
         ),
         BlocListener<ShellCubit, ShellState>(

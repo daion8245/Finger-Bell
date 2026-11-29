@@ -43,5 +43,19 @@ docs/*
 # Backend (FastAPI)
 backend/.venv/
 backend/*.db
+backend/data/raw/
+backend/data/index/*.joblib
 __pycache__/
 .pytest_cache/
+
+# Ruflo local secrets and runtime data
+.env.local
+.env.*.local
+.claude-flow/data/
+.claude-flow/logs/
+.claude-flow/sessions/
+
+# Codex local configuration
+.codex/
+# Claude Flow runtime data
+# Environment variables

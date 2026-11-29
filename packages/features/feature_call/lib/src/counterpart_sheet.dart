@@ -305,7 +305,14 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
       builder: (context, state) {
         final c = context.fb;
         final data = state.snapshot;
-        final activeCall = data?.activeCall;
+        final rawActiveCall = data?.activeCall;
+        final activeCall = (rawActiveCall != null && rawActiveCall.involves('counterpart'))
+            ? rawActiveCall
+            : null;
+        final isIncomingRinging =
+            activeCall != null && activeCall.isRinging && activeCall.calleeId == 'counterpart';
+        final isOutgoingRinging =
+            activeCall != null && activeCall.isRinging && activeCall.callerId == 'counterpart';
         final scripts = (data != null && data.callScripts.isNotEmpty) ? data.callScripts : _fallbackScripts;
 
         return Column(
@@ -362,9 +369,9 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: activeCall != null && activeCall.isRinging ? c.blueSoft : c.soft,
+                color: isIncomingRinging ? c.blueSoft : c.soft,
                 borderRadius: BorderRadius.circular(16),
-                border: activeCall != null && activeCall.isRinging ? Border.all(color: c.blue, width: 1.5) : null,
+                border: isIncomingRinging ? Border.all(color: c.blue, width: 1.5) : null,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -377,8 +384,10 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
                         child: Text(
                           activeCall == null
                               ? '걸려 온 전화 대기 중'
-                              : activeCall.isRinging
+                              : isIncomingRinging
                               ? '걸려 온 전화 (${activeCall.peerPhone})'
+                              : isOutgoingRinging
+                              ? '어르신에게 거는 중 (${activeCall.peerPhone})'
                               : '통화 중 (${activeCall.peerPhone})',
                           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: c.ink),
                         ),
@@ -389,8 +398,10 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
                   Text(
                     activeCall == null
                         ? '어르신 화면에서 문자 속 전화번호를 누르면 여기에 수신 버튼이 나타납니다.'
-                        : activeCall.isRinging
+                        : isIncomingRinging
                         ? '어르신 기기에서 전화가 걸려 왔어요. [전화 받기]를 눌러 연결하세요.'
+                        : isOutgoingRinging
+                        ? '어르신 기기에서 전화를 받으면 연결됩니다.'
                         : '통화가 연결되어 있어요. 아래 대본 문장을 눌러 보낼 수 있어요.',
                     style: FbText.small(c),
                   ),
@@ -413,7 +424,7 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  if (activeCall != null && activeCall.isRinging)
+                  if (isIncomingRinging)
                     FbButtonRow(
                       children: [
                         FbButton.gray(
@@ -429,7 +440,7 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
                         ),
                       ],
                     )
-                  else if (activeCall != null && activeCall.isActive)
+                  else if (isOutgoingRinging || (activeCall != null && activeCall.isActive))
                     FbButton(
                       '통화 끊기',
                       variant: FbButtonVariant.red,

@@ -69,7 +69,7 @@ class SharedPrefsProvider : ContentProvider() {
         const val TYPE_STRING = "string"
         const val TYPE_BOOL = "bool"
         const val KEY_PERSONA = "persona"
-        val SHARED_BOOL_KEYS = listOf("largeText", "highContrast", "voice", "sound", "haptics")
+        val SHARED_BOOL_KEYS = listOf("largeText", "highContrast", "voice", "sound", "haptics", "externalPhone")
 
         private const val CODE_PREFS = 1
         private val uriMatcher = UriMatcher(UriMatcher.NO_MATCH).apply {

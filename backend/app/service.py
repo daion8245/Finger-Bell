@@ -16,11 +16,14 @@ SOS 동결·안심 모드·한도·보호자 요청)은 보호 대상 가족에�
 
 from __future__ import annotations
 
+import json
 import re
 import secrets
+import threading
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Callable
 
 from sqlalchemy import delete, func, select, update
@@ -41,9 +44,11 @@ from .domain.banking import (
 from .domain.call import CALL_SCRIPTS, CallVerdict, assess_call_rules
 from .domain.catalog import BANKS, CATEGORIES, MERCHANTS, MODES, REQUEST_EMOJI, SOURCE_LABEL, Merchant, merchant
 from .domain.fds import FdsEngine, RiskResult, Sample, TransferContext
+from .domain.rag import empty_rag_result
+from .domain.rag_stats import CATEGORY_LABELS, RECOMMENDED_ACTIONS
 from .domain.sms import SMS_PRESETS, SmsVerdict, assess_sms_rules, extract_links, extract_phones, resolve_preset
 from .events import EventHub
-from .integrations import Gateways, IntegrationRecord
+from .integrations import Gateways, IntegrationRecord, OpenRouterLlmGateway, _attach_rag_metadata
 from .models import (
     Account,
     Alert,
@@ -75,6 +80,36 @@ ACTIVE_REQUEST_STATUSES = ("pending", "reconfirm")
 ACTIVE_CALL_STATUSES = ("ringing", "active")
 VALID_CALL_PARTICIPANTS = ("senior", "child", "guardian", "counterpart")
 DONE_ALERT = {"blocked", "rejected", "frozen", "cancelled", "expired"}
+
+# 진행 중인 통화의 다중 발화 문맥을 메모리에서만 일시 보관합니다 (DB·로그 절대 저장 금지, 종료 시 즉시 삭제).
+_CALL_BUFFER_LOCK = threading.Lock()
+_CALL_TRANSCRIPT_BUFFERS: dict[str, list[str]] = {}
+_MAX_CALL_BUFFER_TURNS = 4
+_MAX_CALL_BUFFER_CHARS = 650
+
+
+def _push_call_utterance(call_id: str, text: str) -> str:
+    with _CALL_BUFFER_LOCK:
+        buf = _CALL_TRANSCRIPT_BUFFERS.setdefault(call_id, [])
+        buf.append(text)
+        if len(buf) > _MAX_CALL_BUFFER_TURNS:
+            del buf[:-_MAX_CALL_BUFFER_TURNS]
+        joined = " ".join(buf).strip()
+        if len(joined) > _MAX_CALL_BUFFER_CHARS:
+            joined = joined[-_MAX_CALL_BUFFER_CHARS:]
+        return joined
+
+
+def clear_call_buffer(call_id: str | None) -> None:
+    if not call_id:
+        return
+    with _CALL_BUFFER_LOCK:
+        _CALL_TRANSCRIPT_BUFFERS.pop(call_id, None)
+
+
+def clear_all_call_buffers() -> None:
+    with _CALL_BUFFER_LOCK:
+        _CALL_TRANSCRIPT_BUFFERS.clear()
 
 
 class DomainError(Exception):
@@ -694,6 +729,7 @@ class FamilyService:
         for open_call in self.s.scalars(select(CallSession).where(CallSession.status.in_(ACTIVE_CALL_STATUSES))):
             open_call.status = "ended"
             open_call.ended_at = now
+            clear_call_buffer(open_call.id)
 
         call = CallSession(
             id=uid("call"),
@@ -767,6 +803,7 @@ class FamilyService:
         now = clock.now()
         call.status = "ended"
         call.ended_at = call.ended_at or now
+        clear_call_buffer(call.id)
         self.s.flush()
         self._emit(
             "call",
@@ -896,8 +933,10 @@ class FamilyService:
         }
 
     def _analyze_call_text(self, call: CallSession, clean_text: str) -> dict[str, Any]:
-        first_pass = assess_call_rules(clean_text)
-        verdict, llm_rec = self.gw.llm.judge_call(clean_text, first_pass)
+        # 다중 발화 문맥(메모리 전용, 종료 시 즉시 삭제)으로 실시간 점진적 보이스피싱 화법을 포착합니다.
+        rolling_text = _push_call_utterance(call.id, clean_text)
+        first_pass = assess_call_rules(rolling_text)
+        verdict, llm_rec = self.gw.llm.judge_call(rolling_text, first_pass)
         self._integrate(llm_rec)
 
         m = self.member(call.member_id) if call.member_id else None
@@ -2784,3 +2823,141 @@ class FamilyService:
                 "created_at": iso(row.created_at),
             },
         }
+
+    # ------------------------------------------------------------------ 보이스피싱·스미싱 LLM RAG 탐지 시스템
+    def analyze_phishing(
+        self,
+        text: str,
+        *,
+        channel: str = "auto",
+        sender_phone: str = "",
+        sender_name: str = "",
+        top_k: int = 5,
+        use_llm: bool = True,
+    ) -> dict[str, Any]:
+        """단독/통합 보이스피싱·스미싱 LLM RAG 분석을 수행하고 근거 사례·공식 통계·권고 조치를 반환합니다."""
+        clean_text = (text or "").strip()
+        if not clean_text:
+            raise DomainError("empty-text", "분석할 통화 내용이나 문자 본문을 입력해 주세요.", 400)
+
+        clean_phone = (sender_phone or "").strip()
+        clean_name = (sender_name or "").strip()
+        links = extract_links(clean_text)
+        phones = extract_phones(clean_text, clean_phone)
+
+        resolved_channel = (channel or "auto").strip().lower()
+        if resolved_channel not in ("call", "sms"):
+            is_sms = bool(clean_phone or clean_name or links or clean_text.startswith("["))
+            resolved_channel = "sms" if is_sms else "call"
+
+        if resolved_channel == "sms":
+            first_pass = assess_sms_rules(clean_phone, clean_text, sender_name=clean_name)
+        else:
+            first_pass = assess_call_rules(clean_text)
+
+        k = max(1, min(int(top_k or 5), 10))
+        if self.gw.rag is not None:
+            rag_res = self.gw.rag.retrieve_and_assess(
+                clean_text,
+                channel=resolved_channel,
+                sender_phone=clean_phone,
+                sender_name=clean_name,
+                top_k=k,
+            )
+        else:
+            rag_res = empty_rag_result(resolved_channel)
+
+        llm_mode = "openrouter" if isinstance(self.gw.llm, OpenRouterLlmGateway) else "mock"
+        if use_llm:
+            if resolved_channel == "sms":
+                verdict, rec = self.gw.llm.judge_sms(clean_phone, clean_text, first_pass, rag_result=rag_res)
+            else:
+                verdict, rec = self.gw.llm.judge_call(clean_text, first_pass, rag_result=rag_res)
+            self._integrate(rec)
+        else:
+            base = replace(first_pass, rule_level=first_pass.level, source="rule", cached=False)
+            verdict = _attach_rag_metadata(
+                base,
+                rag_res if rag_res.index_ready else None,
+                channel=resolved_channel,
+                upgrade_level=True,
+                elevated_source="rag",
+            )
+            llm_mode = "rag_only"
+
+        # 최종 위험 점수(0~99) 산출: 최종 판정 단계와 RAG 점수를 일관성 있게 결합
+        rag_score = rag_res.rag_score if rag_res.index_ready else 0
+        if verdict.level == "danger":
+            final_score = max(78, rag_score)
+        elif verdict.level == "caution":
+            final_score = max(48, min(74, rag_score if rag_score >= 45 else 56))
+        else:
+            final_score = min(28, rag_score)
+
+        phishing_type = verdict.phishing_type or (rag_res.predicted_category if verdict.level != "low" else "normal")
+        if verdict.level == "low":
+            phishing_type = "normal"
+        type_label = CATEGORY_LABELS.get(phishing_type, CATEGORY_LABELS["voice_phishing_general"])
+        actions = list(RECOMMENDED_ACTIONS.get(phishing_type, RECOMMENDED_ACTIONS["voice_phishing_general"]))
+
+        return {
+            "channel": resolved_channel,
+            "verdict": {
+                **verdict.to_dict(),
+                "risk_score": final_score,
+                "phishing_type": phishing_type,
+                "phishing_type_label": type_label,
+                "recommended_actions": actions,
+            },
+            "rule_analysis": {
+                "level": first_pass.level,
+                "reasons": list(first_pass.reasons),
+                "explanation": first_pass.explanation,
+                "links": links,
+                "phones": phones,
+            },
+            "rag_analysis": rag_res.to_dict(),
+            "llm_meta": {
+                "model": getattr(self.gw.llm, "model", ""),
+                "mode": llm_mode,
+                "use_llm": bool(use_llm),
+                "rag_augmented": bool(rag_res.index_ready),
+            },
+        }
+
+    def search_rag(
+        self,
+        query: str,
+        *,
+        top_k: int = 5,
+        channel: str = "auto",
+        include_normal: bool = False,
+        include_stats: bool = True,
+    ) -> dict[str, Any]:
+        clean = (query or "").strip()
+        if not clean:
+            raise DomainError("empty-query", "검색할 문장이나 키워드를 입력해 주세요.", 400)
+        if self.gw.rag is None:
+            return {"query": clean, "ready": False, "cases": [], "stats": [], "normal": [], "latency_ms": 0.0}
+        return self.gw.rag.search(
+            clean,
+            top_k=max(1, min(int(top_k or 5), 15)),
+            channel=(channel or "auto").strip().lower(),
+            include_normal=include_normal,
+            include_stats=include_stats,
+        )
+
+    def rag_stats(self) -> dict[str, Any]:
+        if self.gw.rag is None:
+            return {"ready": False, "manifest": {}, "counts": {}, "official_stats": {}}
+        return self.gw.rag.stats_summary()
+
+    def rag_demo_samples(self) -> dict[str, Any]:
+        samples_path = Path(self.settings.rag_index_path).resolve().parent / "demo_samples.json"
+        if samples_path.is_file():
+            try:
+                items = json.loads(samples_path.read_text(encoding="utf-8"))
+                return {"samples": items}
+            except Exception:
+                pass
+        return {"samples": []}
