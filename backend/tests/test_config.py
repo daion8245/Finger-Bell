@@ -18,7 +18,7 @@ def test_env_file_supplies_key_but_real_env_wins(tmp_path, monkeypatch):
 
     assert s.openrouter_api_key == "sk-or-from-file"
     assert s.llm_model == "env/model"
-    assert s.stt_model == DEFAULT_STT_MODEL == "openai/whisper-large-v3-turbo"
+    assert s.stt_model == DEFAULT_STT_MODEL == "gpt-live-transcribe"
 
 
 def test_realtime_stt_stream_env_overrides(tmp_path, monkeypatch):
@@ -34,7 +34,7 @@ def test_realtime_stt_stream_env_overrides(tmp_path, monkeypatch):
     )
 
     s = Settings.from_env()
-    assert s.stt_model == "openai/whisper-large-v3-turbo"
+    assert s.stt_model == "gpt-live-transcribe"
     assert s.stt_stream_partial_interval_ms == 750
     assert s.stt_stream_silence_ms == 480
     assert s.stt_stream_vad_rms_threshold == 0.02

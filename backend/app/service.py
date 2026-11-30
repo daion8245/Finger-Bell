@@ -48,7 +48,15 @@ from .domain.rag import empty_rag_result
 from .domain.rag_stats import CATEGORY_LABELS, RECOMMENDED_ACTIONS
 from .domain.sms import SMS_PRESETS, SmsVerdict, assess_sms_rules, extract_links, extract_phones, resolve_preset
 from .events import EventHub
-from .integrations import Gateways, IntegrationRecord, OpenRouterLlmGateway, _attach_rag_metadata
+from .integrations import (
+    Gateways,
+    IntegrationRecord,
+    MockCallScreenerGateway,
+    OpenAiCallJudgeGateway,
+    OpenRouterCallScreenerGateway,
+    OpenRouterLlmGateway,
+    _attach_rag_metadata,
+)
 from .models import (
     Account,
     Alert,
@@ -81,25 +89,105 @@ ACTIVE_CALL_STATUSES = ("ringing", "active")
 VALID_CALL_PARTICIPANTS = ("senior", "child", "guardian", "counterpart")
 DONE_ALERT = {"blocked", "rejected", "frozen", "cancelled", "expired"}
 
-# 진행 중인 통화의 다중 발화 문맥을 메모리에서만 일시 보관합니다 (DB·로그 절대 저장 금지, 종료 시 즉시 삭제).
+# 진행 중인 통화의 전체 대화 내역을 메모리에서만 일시 보관합니다 (DB·로그 절대 저장 금지, 종료 시 즉시 삭제).
 _CALL_BUFFER_LOCK = threading.Lock()
 _CALL_TRANSCRIPT_BUFFERS: dict[str, list[str]] = {}
+_CALL_TURN_IDS: dict[str, list[str | None]] = {}
+_CALL_UTTERANCE_LAST_TEXT: dict[str, dict[str, str]] = {}
 _CALL_WARNED_UTTERANCES: dict[str, set[str]] = {}
-_MAX_CALL_BUFFER_TURNS = 4
-_MAX_CALL_BUFFER_CHARS = 650
+_MAX_CALL_BUFFER_TURNS = 500
+_MAX_CALL_BUFFER_CHARS = 30000
 
 
-def _push_call_utterance(call_id: str, text: str) -> str:
+def _compute_new_words_delta(prev_text: str, curr_text: str) -> str:
+    prev = (prev_text or "").strip()
+    curr = (curr_text or "").strip()
+    if not curr:
+        return ""
+    if not prev:
+        return curr
+    if curr.startswith(prev):
+        delta = curr[len(prev) :].strip()
+        return delta or curr
+    prev_tokens = prev.split()
+    curr_tokens = curr.split()
+    common = 0
+    while common < len(prev_tokens) and common < len(curr_tokens) and prev_tokens[common] == curr_tokens[common]:
+        common += 1
+    if common > 0 and common < len(curr_tokens):
+        return " ".join(curr_tokens[common:])
+    return curr
+
+
+def _format_turn_line(text: str, speaker: str | None = None) -> str:
+    clean = (text or "").strip()
+    if not clean:
+        return ""
+    if speaker == "remote":
+        return f"상대방: {clean}"
+    if speaker == "local":
+        return f"나: {clean}"
+    return clean
+
+
+def _join_call_history(turns: list[str]) -> str:
+    joined = "\n".join(turns).strip()
+    if len(joined) > _MAX_CALL_BUFFER_CHARS:
+        joined = joined[-_MAX_CALL_BUFFER_CHARS:]
+    return joined
+
+
+def _sync_call_history(
+    call_id: str,
+    clean_text: str,
+    *,
+    speaker: str | None = None,
+    utterance_id: str | None = None,
+    is_partial: bool = False,
+    client_conversation: list[str] | None = None,
+) -> tuple[str, list[str], str]:
+    """진행 중인 통화의 전체 내역을 메모리 버퍼에 반영하고 (전체 전사문, 최근 6턴, 신규 단어)를 돌려줍니다."""
     with _CALL_BUFFER_LOCK:
+        utt_map = _CALL_UTTERANCE_LAST_TEXT.setdefault(call_id, {})
+        prev_utt = utt_map.get(utterance_id, "") if utterance_id else ""
+        new_words = _compute_new_words_delta(prev_utt, clean_text)
+        if utterance_id:
+            if is_partial:
+                utt_map[utterance_id] = clean_text
+            else:
+                utt_map.pop(utterance_id, None)
+
+        if client_conversation:
+            turns = [t.strip() for t in client_conversation if isinstance(t, str) and t.strip()]
+            if len(turns) > _MAX_CALL_BUFFER_TURNS:
+                turns = turns[-_MAX_CALL_BUFFER_TURNS:]
+            _CALL_TRANSCRIPT_BUFFERS[call_id] = turns
+            _CALL_TURN_IDS[call_id] = [None] * len(turns)
+            return _join_call_history(turns), turns[-6:], new_words
+
         buf = _CALL_TRANSCRIPT_BUFFERS.setdefault(call_id, [])
-        if not buf or buf[-1] != text:
-            buf.append(text)
-        if len(buf) > _MAX_CALL_BUFFER_TURNS:
-            del buf[:-_MAX_CALL_BUFFER_TURNS]
-        joined = " ".join(buf).strip()
-        if len(joined) > _MAX_CALL_BUFFER_CHARS:
-            joined = joined[-_MAX_CALL_BUFFER_CHARS:]
-        return joined
+        ids = _CALL_TURN_IDS.setdefault(call_id, [])
+        line = _format_turn_line(clean_text, speaker)
+        if line:
+            replaced = False
+            if utterance_id:
+                for idx in range(len(ids) - 1, -1, -1):
+                    if ids[idx] == utterance_id:
+                        buf[idx] = line
+                        replaced = True
+                        break
+            if not replaced and (not buf or buf[-1] != line):
+                buf.append(line)
+                ids.append(utterance_id)
+            if len(buf) > _MAX_CALL_BUFFER_TURNS:
+                del buf[:-_MAX_CALL_BUFFER_TURNS]
+                del ids[:-_MAX_CALL_BUFFER_TURNS]
+        return _join_call_history(buf), list(buf[-6:]), new_words
+
+
+def _push_call_utterance(call_id: str, text: str, *, utterance_id: str | None = None) -> str:
+    full, _, _ = _sync_call_history(call_id, text, utterance_id=utterance_id, is_partial=False)
+    return full
 
 
 def _peek_call_rolling(call_id: str, pending_text: str) -> str:
@@ -109,10 +197,7 @@ def _peek_call_rolling(call_id: str, pending_text: str) -> str:
         buf.append(pending_text)
     if len(buf) > _MAX_CALL_BUFFER_TURNS:
         buf = buf[-_MAX_CALL_BUFFER_TURNS:]
-    joined = " ".join(buf).strip()
-    if len(joined) > _MAX_CALL_BUFFER_CHARS:
-        joined = joined[-_MAX_CALL_BUFFER_CHARS:]
-    return joined
+    return _join_call_history(buf)
 
 
 def _mark_utterance_warned(call_id: str, utterance_id: str) -> bool:
@@ -129,12 +214,16 @@ def clear_call_buffer(call_id: str | None) -> None:
         return
     with _CALL_BUFFER_LOCK:
         _CALL_TRANSCRIPT_BUFFERS.pop(call_id, None)
+        _CALL_TURN_IDS.pop(call_id, None)
+        _CALL_UTTERANCE_LAST_TEXT.pop(call_id, None)
         _CALL_WARNED_UTTERANCES.pop(call_id, None)
 
 
 def clear_all_call_buffers() -> None:
     with _CALL_BUFFER_LOCK:
         _CALL_TRANSCRIPT_BUFFERS.clear()
+        _CALL_TURN_IDS.clear()
+        _CALL_UTTERANCE_LAST_TEXT.clear()
         _CALL_WARNED_UTTERANCES.clear()
 
 
@@ -916,10 +1005,19 @@ class FamilyService:
         call_id: str | None = None,
         *,
         text: str = "",
+        speaker: str | None = None,
+        is_partial: bool = False,
+        conversation: list[str] | None = None,
+        matched_keywords: list[str] | None = None,
+        utterance_id: str | None = None,
+        emit_caption: bool = True,
     ) -> dict[str, Any]:
-        """대본 문장을 음성인식 없이 바로 통화 분석(규칙 1차 → LLM 최종)에 넣습니다.
+        """실시간 음성인식 단어·발화 또는 시연 대본 문장을 2단계 AI+RAG 통화 분석에 넣습니다.
 
-        전사문 원문은 판정이 끝나면 저장하지 않고 사건에는 위험 요약만 남깁니다 (기획서 5.1).
+        1단계: OpenRouter `google/gemini-3.8-flash` (low) + RAG로 매 단어·발화의 위험 표현(예제 외 신종 상황 포함)을 분석
+        2단계: 1단계 경고가 올라오면 OpenAI `gpt-6.2-sol` (low) + RAG로 통화 시작부터 현재까지의 전체 내역을 분석해
+               보이스피싱인지 친구끼리 하는 장난인지 최종 판정하고 위험(danger)일 때만 경고를 띄웁니다.
+        전사문·대화 원문은 판정이 끝나면 DB/로그에 저장하지 않고 메모리 버퍼는 통화 종료 시 즉시 삭제합니다 (기획서 5.1).
         """
         call = self._get_call(call_id, create_if_missing=True)
         if call.status == "ended":
@@ -933,6 +1031,9 @@ class FamilyService:
             return self._ignored_call_result(call)
 
         clean_text = (text or "").strip()
+        clean_turns = [t.strip() for t in (conversation or []) if isinstance(t, str) and t.strip()]
+        if not clean_text and clean_turns:
+            clean_text = clean_turns[-1]
         if not clean_text:
             m = self.member(call.member_id) if call.member_id else None
             caution = self.is_caution_mode(m) if m is not None else False
@@ -944,7 +1045,16 @@ class FamilyService:
                 "caution_mode": caution,
                 "caution_until": iso(m.caution_until) if (m is not None and caution) else None,
             }
-        return self._analyze_call_text(call, clean_text)
+        return self._analyze_call_text(
+            call,
+            clean_text,
+            speaker=speaker,
+            is_partial=is_partial,
+            client_conversation=clean_turns or None,
+            utterance_id=(utterance_id or "").strip() or None,
+            emit_caption=emit_caption,
+            matched_keywords=[k.strip() for k in (matched_keywords or []) if isinstance(k, str) and k.strip()],
+        )
 
     def _ignored_call_result(self, call: CallSession) -> dict[str, Any]:
         m = self.member(call.member_id) if call.member_id else None
@@ -1053,6 +1163,57 @@ class FamilyService:
     def record_stt_integration(self, stt_rec: IntegrationRecord) -> None:
         self._integrate(stt_rec)
 
+    def _has_two_stage_ai(self) -> bool:
+        return (self.gw.call_judge is not None) or isinstance(self.gw.call_screener, OpenRouterCallScreenerGateway)
+
+    def _run_two_stage_call_analysis(
+        self,
+        latest_text: str,
+        full_transcript: str,
+        *,
+        recent_turns: list[str] | None = None,
+        speaker: str | None = None,
+        new_words: str | None = None,
+    ) -> tuple[CallVerdict, dict[str, Any], bool]:
+        """1단계(Flash 3.8 low + RAG) 위험 단어 스크리닝 → 위험 시 2단계(GPT-6.2 Sol low + RAG) 전체 통화 판정."""
+        resolved_speaker = speaker or "remote"
+        is_mock_screener = isinstance(self.gw.call_screener, MockCallScreenerGateway)
+        stage1_rules = None if is_mock_screener else assess_call_rules(latest_text)
+        screening, screen_rec = self.gw.call_screener.screen_utterance(
+            latest_text,
+            speaker=resolved_speaker,
+            recent_context=recent_turns,
+            new_words=new_words,
+            first_pass=stage1_rules,
+        )
+        self._integrate(screen_rec)
+
+        if not screening.escalate:
+            rule_lvl = stage1_rules.level if stage1_rules is not None else assess_call_rules(latest_text).level
+            safe_verdict = CallVerdict(
+                level="low",
+                reasons=[],
+                explanation="사기 의심 징후가 없는 일반 통화예요.",
+                rule_level=rule_lvl,
+                source=screening.source,
+                cached=screening.cached,
+                rag_score=screening.rag_score,
+            )
+            return safe_verdict, screening.to_dict(), False
+
+        # 2단계: 1단계 AI 경고를 받은 경우 전체 통화 내역(full_transcript)을 메인 AI + RAG로 정밀 분석합니다.
+        full_first_pass = assess_call_rules(full_transcript)
+        if self.gw.call_judge is not None:
+            verdict, judge_rec = self.gw.call_judge.judge_call_full(
+                full_transcript,
+                screening=screening,
+                first_pass=full_first_pass,
+            )
+        else:
+            verdict, judge_rec = self.gw.llm.judge_call(full_transcript, full_first_pass)
+        self._integrate(judge_rec)
+        return verdict, screening.to_dict(), True
+
     def process_call_stream_caption(
         self,
         call_id: str,
@@ -1062,7 +1223,7 @@ class FamilyService:
         is_final: bool,
         stt_rec: IntegrationRecord | None = None,
     ) -> dict[str, Any]:
-        """실시간 스트리밍 1단계: 자막 즉시 송출 + 규칙/RAG 초고속 위험 판정(LLM 대기 없음)."""
+        """실시간 스트리밍 1단계: 자막 즉시 송출 + (모의 모드일 때 규칙/RAG 초고속 판정, 실 AI 모드일 때 2단계 AI 위임)."""
         call = self._get_call(call_id, create_if_missing=False)
         if call.status == "ended":
             return {"status": "ended", "analyzed": False, "call_id": call.id, "level": "low", "needs_llm": False}
@@ -1085,8 +1246,25 @@ class FamilyService:
         )
 
         rolling_text = (
-            _push_call_utterance(call.id, clean_text) if is_final else _peek_call_rolling(call.id, clean_text)
+            _push_call_utterance(call.id, clean_text, utterance_id=utterance_id)
+            if is_final
+            else _peek_call_rolling(call.id, clean_text)
         )
+        if self._has_two_stage_ai():
+            # 실 AI 2단계 파이프라인이 켜져 있으면 장난 오탐 방지를 위해 규칙 단독 경고 대신 1차→2차 AI 정밀 판정에 맡깁니다.
+            return {
+                "status": "analyzed",
+                "analyzed": True,
+                "call_id": call.id,
+                "utterance_id": utterance_id,
+                "partial": not is_final,
+                "level": call.warning_level,
+                "explanation": call.warning_explanation or "실시간 AI 분석 중이에요.",
+                "reasons": list(call.warning_reasons or []),
+                "rolling_text": rolling_text,
+                "needs_llm": True,
+            }
+
         fast_verdict = self._fast_call_verdict(rolling_text)
         self._apply_call_verdict(call, fast_verdict, utterance_id=utterance_id)
 
@@ -1110,7 +1288,7 @@ class FamilyService:
         rolling_text: str,
         utterance_id: str,
     ) -> dict[str, Any]:
-        """실시간 스트리밍 2단계: 확정 발화에 대해 LLM+RAG 정밀 판정을 비동기로 보강합니다."""
+        """실시간 스트리밍 2단계: 2단계 AI+RAG(또는 기존 LLM+RAG) 정밀 판정을 비동기로 수행합니다."""
         call = self._get_call(call_id, create_if_missing=False)
         if call.status == "ended" or not call.analyzed:
             return {"status": "skipped", "call_id": call.id, "level": "low"}
@@ -1118,9 +1296,20 @@ class FamilyService:
         if not clean_rolling:
             return {"status": "empty", "call_id": call.id, "level": "low"}
 
-        first_pass = assess_call_rules(clean_rolling)
-        verdict, llm_rec = self.gw.llm.judge_call(clean_rolling, first_pass)
-        self._integrate(llm_rec)
+        if self._has_two_stage_ai():
+            lines = [ln.strip() for ln in clean_rolling.splitlines() if ln.strip()]
+            latest = lines[-1] if lines else clean_rolling
+            verdict, _, _ = self._run_two_stage_call_analysis(
+                latest,
+                clean_rolling,
+                recent_turns=lines[-6:],
+                speaker="remote",
+            )
+        else:
+            first_pass = assess_call_rules(clean_rolling)
+            verdict, llm_rec = self.gw.llm.judge_call(clean_rolling, first_pass)
+            self._integrate(llm_rec)
+
         self._apply_call_verdict(call, verdict, utterance_id=utterance_id)
         return {
             "status": "refined",
@@ -1131,17 +1320,40 @@ class FamilyService:
             "reasons": list(verdict.reasons),
         }
 
-    def _analyze_call_text(self, call: CallSession, clean_text: str) -> dict[str, Any]:
-        # 다중 발화 문맥(메모리 전용, 종료 시 즉시 삭제)으로 실시간 점진적 보이스피싱 화법을 포착합니다.
-        rolling_text = _push_call_utterance(call.id, clean_text)
-        first_pass = assess_call_rules(rolling_text)
-        verdict, llm_rec = self.gw.llm.judge_call(rolling_text, first_pass)
-        self._integrate(llm_rec)
+    def _analyze_call_text(
+        self,
+        call: CallSession,
+        clean_text: str,
+        *,
+        speaker: str | None = None,
+        is_partial: bool = False,
+        client_conversation: list[str] | None = None,
+        utterance_id: str | None = None,
+        emit_caption: bool = True,
+        matched_keywords: list[str] | None = None,
+    ) -> dict[str, Any]:
+        # 전체 통화 내역(메모리 전용, 통화 종료 시 즉시 삭제)을 최신 상태로 갱신합니다.
+        full_transcript, recent_turns, new_words = _sync_call_history(
+            call.id,
+            clean_text,
+            speaker=speaker,
+            utterance_id=utterance_id,
+            is_partial=is_partial,
+            client_conversation=client_conversation,
+        )
+        verdict, screening_dict, stage2_invoked = self._run_two_stage_call_analysis(
+            clean_text,
+            full_transcript,
+            recent_turns=recent_turns,
+            speaker=speaker,
+            new_words=new_words,
+        )
 
-        self._apply_call_verdict(call, verdict)
+        self._apply_call_verdict(call, verdict, utterance_id=utterance_id)
 
         # 통화 화면 "실시간 자막"용으로 인식된 문장을 실시간 채널로만 흘려보내고 저장하지 않습니다 (경고 이벤트 뒤에 보냄).
-        self._emit("call_caption", clean_text, call_id=call.id)
+        if emit_caption:
+            self._emit("call_caption", clean_text, call_id=call.id)
 
         m = self.member(call.member_id) if call.member_id else None
         caution = self.is_caution_mode(m) if m is not None else False
@@ -1150,6 +1362,9 @@ class FamilyService:
             "analyzed": True,
             "call": self._call_dict(call),
             "verdict": verdict.to_dict(),
+            "screening": screening_dict,
+            "stage2_invoked": stage2_invoked,
+            "matched_keywords": matched_keywords or [],
             "caution_mode": caution,
             "caution_until": iso(m.caution_until) if (m is not None and caution) else None,
         }
@@ -3022,12 +3237,25 @@ class FamilyService:
             rag_res = empty_rag_result(resolved_channel)
 
         llm_mode = "openrouter" if isinstance(self.gw.llm, OpenRouterLlmGateway) else "mock"
+        screening_meta: dict[str, Any] | None = None
+        stage2_invoked = False
         if use_llm:
             if resolved_channel == "sms":
                 verdict, rec = self.gw.llm.judge_sms(clean_phone, clean_text, first_pass, rag_result=rag_res)
+                self._integrate(rec)
+            elif self._has_two_stage_ai():
+                lines = [ln.strip() for ln in clean_text.splitlines() if ln.strip()]
+                latest = lines[-1] if lines else clean_text
+                verdict, screening_meta, stage2_invoked = self._run_two_stage_call_analysis(
+                    latest,
+                    clean_text,
+                    recent_turns=lines[-6:],
+                    speaker="remote",
+                )
+                llm_mode = "two_stage_ai_rag"
             else:
                 verdict, rec = self.gw.llm.judge_call(clean_text, first_pass, rag_result=rag_res)
-            self._integrate(rec)
+                self._integrate(rec)
         else:
             base = replace(first_pass, rule_level=first_pass.level, source="rule", cached=False)
             verdict = _attach_rag_metadata(
@@ -3054,6 +3282,19 @@ class FamilyService:
         type_label = CATEGORY_LABELS.get(phishing_type, CATEGORY_LABELS["voice_phishing_general"])
         actions = list(RECOMMENDED_ACTIONS.get(phishing_type, RECOMMENDED_ACTIONS["voice_phishing_general"]))
 
+        llm_meta: dict[str, Any] = {
+            "model": getattr(self.gw.call_judge, "model", "")
+            if (resolved_channel == "call" and self.gw.call_judge is not None)
+            else getattr(self.gw.llm, "model", ""),
+            "screener_model": getattr(self.gw.call_screener, "model", ""),
+            "mode": llm_mode,
+            "use_llm": bool(use_llm),
+            "rag_augmented": bool(rag_res.index_ready),
+        }
+        if screening_meta is not None:
+            llm_meta["stage1_screening"] = screening_meta
+            llm_meta["stage2_invoked"] = stage2_invoked
+
         return {
             "channel": resolved_channel,
             "verdict": {
@@ -3071,12 +3312,7 @@ class FamilyService:
                 "phones": phones,
             },
             "rag_analysis": rag_res.to_dict(),
-            "llm_meta": {
-                "model": getattr(self.gw.llm, "model", ""),
-                "mode": llm_mode,
-                "use_llm": bool(use_llm),
-                "rag_augmented": bool(rag_res.index_ready),
-            },
+            "llm_meta": llm_meta,
         }
 
     def search_rag(

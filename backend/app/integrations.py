@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import re
 import threading
 import time
+import wave
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
@@ -22,8 +25,17 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import httpx
+import numpy as np
 
-from .config import DEFAULT_LLM_MODEL, DEFAULT_STT_MODEL, Settings
+from .call_ai_pipeline import (
+    CallMainJudgeGateway,
+    CallScreenerGateway,
+    CallScreeningResult,
+    MockCallScreenerGateway,
+    OpenAiCallJudgeGateway,
+    OpenRouterCallScreenerGateway,
+)
+from .config import DEFAULT_LLM_MODEL, DEFAULT_LLM_REASONING, DEFAULT_STT_API_URL, DEFAULT_STT_MODEL, Settings
 from .domain.banking import ConfirmationQuestion
 from .domain.rag import (
     PhishingRagEngine,
@@ -32,12 +44,17 @@ from .domain.rag import (
     get_shared_rag_engine,
 )
 from .domain.sms import VALID_LEVELS, SmsVerdict
+from .integration_types import (
+    OPENAI_CHAT_URL,
+    OPENROUTER_CHAT_URL,
+    OPENROUTER_STT_URL,
+    IntegrationRecord,
+    attach_rag_metadata as _attach_rag_metadata,
+)
 
-OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
-OPENROUTER_STT_URL = "https://openrouter.ai/api/v1/audio/transcriptions"
 ALLOWED_AUDIO_FORMATS: tuple[str, ...] = ("wav", "mp3", "flac", "m4a", "ogg", "webm", "aac")
-# 기본 추론(thinking)을 켜 두면 gemini-3.8-flash가 5초 제한을 자주 넘깁니다. "none"은 거부되어 가장 낮은 값을 씁니다.
-LLM_REASONING: dict[str, Any] = {"effort": "minimal"}
+# google/gemini-3.8-flash는 low / medium / high 추론 단계를 지원합니다.
+LLM_REASONING: dict[str, Any] = {"effort": DEFAULT_LLM_REASONING}
 
 SMS_SYSTEM_PROMPT = (
     "당신은 어르신을 보이스피싱·스미싱으로부터 보호하는 핑거벨 AI RAG 판정기입니다. "
@@ -109,15 +126,6 @@ QUESTION_JSON_SCHEMA: dict[str, Any] = {
         "additionalProperties": False,
     },
 }
-
-
-@dataclass(frozen=True)
-class IntegrationRecord:
-    channel: str  # OPEN_BANKING / FCM / SMS / LLM
-    action: str
-    target: str
-    message: str
-    payload: dict[str, Any] = field(default_factory=dict)
 
 
 class OpenBankingGateway(Protocol):
@@ -486,92 +494,6 @@ def _incident_cache_key(
     )
 
 
-_LEVEL_RANK: dict[str, int] = {"low": 0, "caution": 1, "danger": 2}
-
-
-def _attach_rag_metadata(
-    verdict: SmsVerdict,
-    rag: RagRetrievalResult | None,
-    *,
-    channel: str,
-    upgrade_level: bool = False,
-    elevated_source: str | None = None,
-) -> SmsVerdict:
-    """RAG 검색 근거를 판정 결과에 연결하고, 필요 시 규칙 미탐 사기를 상향 보완합니다."""
-    if rag is None or not rag.index_ready:
-        return verdict
-
-    compact_matches = [
-        {
-            "doc_id": m.doc_id,
-            "category": m.category,
-            "category_label": m.category_label,
-            "source": m.source,
-            "title": m.title,
-            "excerpt": m.excerpt[:180],
-            "similarity": round(m.similarity, 4),
-        }
-        for m in rag.matched_cases[:3]
-    ]
-    compact_stats = [
-        {
-            "doc_id": s.doc_id,
-            "title": s.title,
-            "source": s.source,
-            "excerpt": s.excerpt[:180],
-        }
-        for s in rag.matched_stats[:2]
-    ]
-
-    level = verdict.level
-    reasons = list(verdict.reasons)
-    explanation = verdict.explanation
-    source = verdict.source
-
-    if upgrade_level and _LEVEL_RANK.get(rag.rag_level, 0) > _LEVEL_RANK.get(level, 0):
-        level = rag.rag_level
-        sim_pct = int(round(rag.phishing_similarity * 100))
-        rag_reason = f"실제 보이스피싱·스미싱 사례({rag.predicted_category_label})와 유사한 수법이 감지됐어요 (유사도 {sim_pct}%)"
-        if rag_reason not in reasons:
-            reasons.append(rag_reason)
-        if channel == "call":
-            if level == "danger":
-                explanation = (
-                    f"실제 금융감독원 보이스피싱 사례({rag.predicted_category_label})와 매우 유사한 통화예요. "
-                    "지금 바로 통화를 끊고 가족이나 112에 확인하세요."
-                )
-            else:
-                explanation = (
-                    f"보이스피싱 의심 수법({rag.predicted_category_label})과 비슷한 표현이 있어요. "
-                    "개인정보나 송금을 요구하면 바로 통화를 끊으세요."
-                )
-        else:
-            if level == "danger":
-                explanation = (
-                    f"실제 스미싱·보이스피싱 사례({rag.predicted_category_label})와 매우 유사한 문자예요. "
-                    "링크를 누르거나 적힌 번호로 전화하지 마세요."
-                )
-            else:
-                explanation = (
-                    f"사기 의심 수법({rag.predicted_category_label})과 비슷한 문자예요. "
-                    "출처가 확실한지 보호자와 먼저 확인해 주세요."
-                )
-        if elevated_source:
-            source = elevated_source
-
-    return replace(
-        verdict,
-        level=level,
-        reasons=reasons,
-        explanation=explanation,
-        source=source,
-        phishing_type=rag.predicted_category if level != "low" else "normal",
-        rag_score=rag.rag_score,
-        rag_matches=compact_matches if level != "low" else [],
-        rag_stats=compact_stats if level != "low" else [],
-    )
-
-
 def _incident_rag_query(action_kind: str, action_summary: str, answer: str, incident_context: list[dict[str, Any]]) -> str:
     parts = [action_kind, action_summary, answer]
     for item in incident_context[-4:]:
@@ -758,14 +680,16 @@ class OpenRouterLlmGateway:
         self,
         api_key: str,
         model: str = DEFAULT_LLM_MODEL,
-        timeout_seconds: float = 5.0,
+        timeout_seconds: float = 10.0,
         transport: httpx.BaseTransport | None = None,
         rag_engine: PhishingRagEngine | None = None,
         rag_top_k: int = 5,
+        reasoning_effort: str = DEFAULT_LLM_REASONING,
     ) -> None:
         self._api_key = api_key
         self.model = model
         self.timeout_seconds = timeout_seconds
+        self.reasoning_effort = reasoning_effort
         self._transport = transport
         self.rag_engine = rag_engine
         self.rag_top_k = rag_top_k
@@ -821,7 +745,7 @@ class OpenRouterLlmGateway:
         return {
             "model": self.model,
             "temperature": 0,
-            "reasoning": LLM_REASONING,
+            "reasoning": {"effort": self.reasoning_effort},
             "messages": [
                 {"role": "system", "content": SMS_SYSTEM_PROMPT},
                 {"role": "user", "content": build_sms_user_content(sender, body, first_pass, rag_result=rag_result)},
@@ -841,7 +765,7 @@ class OpenRouterLlmGateway:
         return {
             "model": self.model,
             "temperature": 0,
-            "reasoning": LLM_REASONING,
+            "reasoning": {"effort": self.reasoning_effort},
             "messages": [
                 {"role": "system", "content": CALL_SYSTEM_PROMPT},
                 {"role": "user", "content": build_call_user_content(transcript, first_pass, rag_result=rag_result)},
@@ -861,7 +785,7 @@ class OpenRouterLlmGateway:
         return {
             "model": self.model,
             "temperature": 0,
-            "reasoning": LLM_REASONING,
+            "reasoning": {"effort": self.reasoning_effort},
             "messages": [
                 {"role": "system", "content": QUESTION_SYSTEM_PROMPT},
                 {
@@ -887,7 +811,7 @@ class OpenRouterLlmGateway:
         return {
             "model": self.model,
             "temperature": 0,
-            "reasoning": LLM_REASONING,
+            "reasoning": {"effort": self.reasoning_effort},
             "messages": [
                 {"role": "system", "content": INCIDENT_SYSTEM_PROMPT},
                 {
@@ -1444,6 +1368,212 @@ class OpenRouterSttGateway:
         return text, rec
 
 
+def _decode_audio_to_pcm16_24k(audio_base64: str, audio_format: str = "wav") -> bytes:
+    """base64 WAV 또는 PCM16LE 오디오를 OpenAI Realtime 전용 24kHz 모노 PCM16LE 바이트로 변환합니다."""
+    clean_b64, fmt = _normalize_audio_input(audio_base64, audio_format)
+    raw = base64.b64decode(clean_b64, validate=True)
+    if not raw:
+        return b""
+
+    sample_rate = 16000
+    channels = 1
+    pcm_bytes = raw
+    if fmt == "wav" or raw[:4] == b"RIFF":
+        with wave.open(io.BytesIO(raw), "rb") as wf:
+            channels = wf.getnchannels()
+            sample_rate = wf.getframerate()
+            sampwidth = wf.getsampwidth()
+            if sampwidth != 2:
+                raise ValueError(f"16-bit PCM WAV만 지원합니다 (sampwidth={sampwidth}).")
+            pcm_bytes = wf.readframes(wf.getnframes())
+
+    if not pcm_bytes:
+        return b""
+
+    samples = np.frombuffer(pcm_bytes, dtype="<i2")
+    if channels > 1:
+        trim = (len(samples) // channels) * channels
+        samples = samples[:trim].reshape(-1, channels).mean(axis=1).astype(np.int16)
+
+    if sample_rate != 24000 and len(samples) > 0:
+        in_len = len(samples)
+        out_len = max(1, int(round(in_len * 24000 / sample_rate)))
+        x_old = np.linspace(0.0, 1.0, in_len, endpoint=False)
+        x_new = np.linspace(0.0, 1.0, out_len, endpoint=False)
+        interp = np.interp(x_new, x_old, samples.astype(np.float32))
+        samples = np.clip(np.round(interp), -32768, 32767).astype("<i2")
+    else:
+        samples = samples.astype("<i2", copy=False)
+    return samples.tobytes()
+
+
+class OpenAiRealtimeSttGateway:
+    """OpenAI Realtime Transcription WebSocket(`gpt-live-transcribe`) 게이트웨이.
+
+    - 엔드포인트: `wss://api.openai.com/v1/realtime?intent=transcription`
+    - 24kHz 모노 PCM16LE 오디오를 `input_audio_buffer.append` + `commit`으로 전송하고
+      `conversation.item.input_audio_transcription.completed` 이벤트를 수신합니다.
+    - 실패·시간 초과·형식 오류 시 예외를 밖으로 던지지 않고 빈 전사문(`""`)을 돌려줍니다.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = DEFAULT_STT_MODEL,
+        api_url: str = DEFAULT_STT_API_URL,
+        timeout_seconds: float = 8.0,
+        ws_factory: Callable[[str, dict[str, str], float], Any] | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self.model = model
+        self.api_url = api_url
+        self.timeout_seconds = timeout_seconds
+        self._ws_factory = ws_factory
+        self._lock = threading.Lock()
+        self._ws: Any = None
+        self._session_ready = False
+
+    def __repr__(self) -> str:
+        return f"OpenAiRealtimeSttGateway(model={self.model!r}, timeout_seconds={self.timeout_seconds})"
+
+    def session_update_payload(self, prompt: str | None = None) -> dict[str, Any]:
+        transcription: dict[str, Any] = {
+            "model": self.model,
+            "languages": ["ko"],
+        }
+        clean_prompt = (prompt or "").strip()
+        if clean_prompt:
+            transcription["prompt"] = clean_prompt
+        return {
+            "type": "session.update",
+            "session": {
+                "type": "transcription",
+                "audio": {
+                    "input": {
+                        "format": {"type": "audio/pcm", "rate": 24000},
+                        "transcription": transcription,
+                        "turn_detection": None,
+                    }
+                },
+            },
+        }
+
+    def _close_ws(self) -> None:
+        ws = self._ws
+        self._ws = None
+        self._session_ready = False
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+    def reset(self) -> None:
+        with self._lock:
+            self._close_ws()
+
+    def _connect_ws(self) -> Any:
+        headers = {"Authorization": f"Bearer {self._api_key}"}
+        if self._ws_factory is not None:
+            return self._ws_factory(self.api_url, headers, self.timeout_seconds)
+        from websockets.sync.client import connect
+
+        return connect(
+            self.api_url,
+            additional_headers=headers,
+            open_timeout=self.timeout_seconds,
+            close_timeout=2.0,
+        )
+
+    def _ensure_session(self, deadline: float) -> Any:
+        if self._ws is not None and self._session_ready:
+            return self._ws
+        self._close_ws()
+        ws = self._connect_ws()
+        self._ws = ws
+        ws.send(json.dumps(self.session_update_payload()))
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("OpenAI Realtime session.updated 제한 시간 초과")
+            raw_msg = ws.recv(timeout=remaining)
+            ev = json.loads(raw_msg)
+            ev_type = ev.get("type")
+            if ev_type == "session.updated":
+                self._session_ready = True
+                return ws
+            if ev_type == "error":
+                msg = (ev.get("error") or {}).get("message") or "session.update 오류"
+                raise RuntimeError(msg)
+
+    def transcribe(self, audio_base64: str, audio_format: str = "wav") -> tuple[str, IntegrationRecord]:
+        fmt = (audio_format or "wav").strip().lower().lstrip(".") or "wav"
+        try:
+            pcm24k = _decode_audio_to_pcm16_24k(audio_base64, audio_format)
+            if not pcm24k:
+                rec = IntegrationRecord(
+                    "STT",
+                    "WSS /v1/realtime?intent=transcription",
+                    "call",
+                    "음성 조각 전사 완료 (무음)",
+                    {"model": self.model, "format": fmt, "has_text": False, "mode": "openai_realtime"},
+                )
+                return "", rec
+
+            with self._lock:
+                deadline = time.monotonic() + self.timeout_seconds
+                ws = self._ensure_session(deadline)
+                chunk_size = 19200  # 400ms @ 24kHz 16-bit mono
+                for offset in range(0, len(pcm24k), chunk_size):
+                    b64_chunk = base64.b64encode(pcm24k[offset : offset + chunk_size]).decode("ascii")
+                    ws.send(json.dumps({"type": "input_audio_buffer.append", "audio": b64_chunk}))
+                ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
+
+                committed_item_id: str | None = None
+                text = ""
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("OpenAI Realtime 전사 응답 제한 시간 초과")
+                    raw_msg = ws.recv(timeout=remaining)
+                    ev = json.loads(raw_msg)
+                    ev_type = ev.get("type")
+                    if ev_type == "input_audio_buffer.committed":
+                        committed_item_id = ev.get("item_id")
+                    elif ev_type == "conversation.item.input_audio_transcription.completed":
+                        item_id = ev.get("item_id")
+                        if committed_item_id is None or item_id == committed_item_id:
+                            text = clean_stt_transcript(ev.get("transcript") or "")
+                            break
+                    elif ev_type == "conversation.item.input_audio_transcription.failed":
+                        item_id = ev.get("item_id")
+                        if committed_item_id is None or item_id == committed_item_id:
+                            raise RuntimeError("transcription failed")
+                    elif ev_type == "error":
+                        raise RuntimeError("realtime error")
+        except Exception as exc:
+            with self._lock:
+                self._close_ws()
+            reason = "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__
+            rec = IntegrationRecord(
+                "STT",
+                "WSS /v1/realtime?intent=transcription",
+                "call",
+                f"음성인식 실패({reason}) · 빈 결과로 대체",
+                {"model": self.model, "format": fmt, "fallback": reason, "mode": "openai_realtime"},
+            )
+            return "", rec
+
+        rec = IntegrationRecord(
+            "STT",
+            "WSS /v1/realtime?intent=transcription",
+            "call",
+            "음성 조각 전사 완료" if text else "음성 조각 전사 완료 (무음)",
+            {"model": self.model, "format": fmt, "has_text": bool(text), "mode": "openai_realtime"},
+        )
+        return text, rec
+
+
 @dataclass
 class Gateways:
     open_banking: OpenBankingGateway = field(default_factory=MockOpenBanking)
@@ -1452,6 +1582,8 @@ class Gateways:
     llm: LlmGateway = field(default_factory=MockLlmGateway)
     stt: SttGateway = field(default_factory=MockSttGateway)
     rag: PhishingRagEngine | None = None
+    call_screener: CallScreenerGateway = field(default_factory=MockCallScreenerGateway)
+    call_judge: CallMainJudgeGateway | None = None
 
 
 def make_gateways(settings: Settings) -> Gateways:
@@ -1463,18 +1595,82 @@ def make_gateways(settings: Settings) -> Gateways:
             timeout_seconds=settings.llm_timeout_seconds,
             rag_engine=rag,
             rag_top_k=settings.rag_top_k,
+            reasoning_effort=settings.llm_reasoning,
         )
-        stt: SttGateway = OpenRouterSttGateway(
+        call_screener: CallScreenerGateway = OpenRouterCallScreenerGateway(
             api_key=settings.openrouter_api_key,
-            model=settings.stt_model,
-            timeout_seconds=settings.stt_timeout_seconds,
+            model=settings.call_screener_model,
+            reasoning_effort=settings.call_screener_reasoning,
+            timeout_seconds=settings.call_screener_timeout_seconds,
+            rag_engine=rag,
+            rag_top_k=settings.rag_top_k,
         )
     else:
         llm = MockLlmGateway(model=settings.llm_model, rag_engine=rag, rag_top_k=settings.rag_top_k)
+        call_screener = MockCallScreenerGateway(
+            model=settings.call_screener_model,
+            reasoning_effort=settings.call_screener_reasoning,
+            rag_engine=rag,
+            rag_top_k=settings.rag_top_k,
+        )
+
+    stt_endpoint = (settings.stt_api_url or "").strip()
+    stt_ep_lower = stt_endpoint.lower()
+    stt_is_realtime = settings.stt_model == "gpt-live-transcribe" or (
+        stt_ep_lower.startswith(("ws://", "wss://")) and "/" not in settings.stt_model
+    )
+    stt_is_openrouter = (not stt_is_realtime) and (
+        "openrouter.ai" in stt_ep_lower or "/" in settings.stt_model
+    )
+    if stt_is_realtime:
+        stt_key = (settings.stt_api_key or settings.openai_api_key or "").strip()
+        stt: SttGateway = (
+            OpenAiRealtimeSttGateway(
+                api_key=stt_key,
+                model=settings.stt_model,
+                api_url=stt_endpoint or DEFAULT_STT_API_URL,
+                timeout_seconds=max(settings.stt_timeout_seconds, 8.0),
+            )
+            if stt_key
+            else MockSttGateway(model=settings.stt_model)
+        )
+    elif stt_is_openrouter:
+        stt_key = (settings.stt_api_key or settings.openrouter_api_key or "").strip()
+        stt = (
+            OpenRouterSttGateway(
+                api_key=stt_key,
+                model=settings.stt_model,
+                timeout_seconds=settings.stt_timeout_seconds,
+            )
+            if stt_key
+            else MockSttGateway(model=settings.stt_model)
+        )
+    else:
         stt = MockSttGateway(model=settings.stt_model)
+
+    call_judge: CallMainJudgeGateway | None = (
+        OpenAiCallJudgeGateway(
+            api_key=settings.openai_api_key,
+            model=settings.call_main_model,
+            reasoning_effort=settings.call_main_reasoning,
+            api_url=settings.openai_chat_url,
+            timeout_seconds=settings.call_main_timeout_seconds,
+            rag_engine=rag,
+            rag_top_k=settings.rag_top_k,
+        )
+        if settings.openai_api_key
+        else None
+    )
     sms: SmsGateway = (
         AsteriskSms(settings.asterisk_ari_url, settings.asterisk_ari_user, settings.asterisk_ari_password)
         if settings.asterisk_ari_url
         else MockSms()
     )
-    return Gateways(sms=sms, llm=llm, stt=stt, rag=rag)
+    return Gateways(
+        sms=sms,
+        llm=llm,
+        stt=stt,
+        rag=rag,
+        call_screener=call_screener,
+        call_judge=call_judge,
+    )

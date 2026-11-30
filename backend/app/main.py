@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request, WebSocket, WebSocketDi
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from sqlalchemy import inspect, select
 
 from . import clock
@@ -56,6 +56,7 @@ from .schemas import (
 from .seed import reset_demo_data, reset_schema, schema_outdated, seed
 from .realtime_audio import run_call_audio_stream
 from .service import DomainError, FamilyService, clear_all_call_buffers
+from .stt_models import build_stt_model_manifest, resolve_model_file
 
 DETECTOR_HTML_PATH = Path(__file__).resolve().parent / "static" / "detector.html"
 
@@ -302,14 +303,94 @@ def create_app(settings: Settings | None = None, gateways: Gateways | None = Non
     @api.post("/calls/{call_id}/analyze", include_in_schema=False)
     def analyze_call_transcript_by_id(call_id: str, body: CallTranscriptBody, svc: FamilyService = Depends(service)):
         sentence = body.text or body.transcript or body.sentence or ""
-        return done(svc, svc.analyze_call_transcript(call_id, text=sentence))
+        return done(
+            svc,
+            svc.analyze_call_transcript(
+                call_id,
+                text=sentence,
+                speaker=body.speaker,
+                is_partial=body.is_partial,
+                conversation=body.conversation,
+                matched_keywords=body.matched_keywords,
+                utterance_id=body.utterance_id,
+                emit_caption=body.emit_caption,
+            ),
+        )
 
     @api.post("/calls/transcript", include_in_schema=False)
     @api.post("/calls/text", include_in_schema=False)
     @api.post("/calls/analyze", include_in_schema=False)
     def analyze_call_transcript(body: CallTranscriptBody, svc: FamilyService = Depends(service)):
         sentence = body.text or body.transcript or body.sentence or ""
-        return done(svc, svc.analyze_call_transcript(body.call_id, text=sentence))
+        return done(
+            svc,
+            svc.analyze_call_transcript(
+                body.call_id,
+                text=sentence,
+                speaker=body.speaker,
+                is_partial=body.is_partial,
+                conversation=body.conversation,
+                matched_keywords=body.matched_keywords,
+                utterance_id=body.utterance_id,
+                emit_caption=body.emit_caption,
+            ),
+        )
+
+    @api.get("/stt/models/manifest")
+    def stt_model_manifest():
+        return build_stt_model_manifest()
+
+    @api.get("/stt/models/files/{filename}")
+    def stt_model_file(filename: str):
+        path = resolve_model_file(filename)
+        if path is None:
+            raise DomainError("model-file-missing", f"모델 파일을 찾을 수 없어요: {filename}", 404)
+        return FileResponse(path, media_type="application/octet-stream", filename=path.name)
+
+    @api.get("/stt/client-config")
+    def stt_client_config():
+        """클라이언트 기기에서 직접 STT API(`gpt-live-transcribe` 또는 OpenRouter)를 호출하고,
+        API 실패·오프라인 시 로컬 한국어 모델(`SenseVoice 2024-07-17`)로 자동 대체하기 위한 런타임 설정.
+
+        API 키는 APK/저장소에 하드코딩하지 않고 시연용 LAN 서버에서 앱 메모리로만 전달합니다.
+        """
+        endpoint = (settings.stt_api_url or "").strip()
+        model = (settings.stt_model or "").strip()
+        ep_lower = endpoint.lower()
+        is_openrouter = "openrouter.ai" in ep_lower
+        is_realtime = ep_lower.startswith(("ws://", "wss://")) or model == "gpt-live-transcribe"
+        if settings.stt_api_key:
+            api_key = settings.stt_api_key.strip()
+        elif is_openrouter:
+            api_key = (settings.openrouter_api_key or "").strip()
+        else:
+            api_key = (settings.openai_api_key or "").strip()
+        if is_openrouter:
+            provider = "openrouter"
+        elif is_realtime:
+            provider = "openai_realtime"
+        else:
+            provider = "openai_compat"
+        manifest = build_stt_model_manifest()
+        api_ready = bool(api_key and endpoint)
+        vad_ready = bool(manifest["vad_ready"])
+        fallback_ready = bool(manifest["fallback_ready"])
+        return JSONResponse(
+            content={
+                "ready": vad_ready and (api_ready or fallback_ready),
+                "api_ready": api_ready,
+                "provider": provider,
+                "endpoint": endpoint,
+                "model": model,
+                "language": "ko",
+                "api_key": api_key,
+                "vad_ready": vad_ready,
+                "fallback_ready": fallback_ready,
+                "fallback_model_id": manifest["model_id"],
+                "vad_manifest_path": "/api/v1/stt/models/manifest",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     # ---------------- 핵심 기능 2: AI FDS + 거래 30분 보류 (기획서 5.5, 5.7)
     @api.post("/transaction/assess")
@@ -505,6 +586,9 @@ def create_app(settings: Settings | None = None, gateways: Gateways | None = Non
             reset_demo_data(s)
         fds.reset()
         gateways.llm.reset()
+        gateways.call_screener.reset()
+        if gateways.call_judge is not None:
+            gateways.call_judge.reset()
         gateways.stt.reset()
         clear_all_call_buffers()
         hub.publish([{"type": "reset", "message": "시연 데이터를 처음 상태로 되돌렸어요"}])

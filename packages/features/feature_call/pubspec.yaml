@@ -1,6 +1,6 @@
 name: feature_call
 resolution: workspace
-description: "휴대폰 통화 화면 재현: WebRTC 기기 간 음성 통화, 실시간 PCM16LE 음성 스트리밍 분석, 통화 중 보이스피싱 실시간 경고, 시연 상대 화면. 가족 인터넷 전화·문자: sip_ua(SIP over WebSocket) + Asterisk."
+description: "휴대폰 통화 화면 재현: WebRTC 기기 간 음성 통화, 로컬 Silero VAD + 클라이언트 직접 Whisper Turbo API(openai/whisper-large-v3-turbo) 실시간 자막 + 키워드 감지 시 서버 대화 정밀 검사, 통화 중 보이스피싱 실시간 경고, 시연 상대 화면. 가족 인터넷 전화·문자: sip_ua(SIP over WebSocket) + Asterisk."
 publish_to: none
 version: 0.0.1
 
@@ -17,7 +17,10 @@ dependencies:
   core_ui: ^0.0.1
   flutter_bloc: ^9.1.1
   flutter_webrtc: ">=0.12.0 <2.0.0"
+  http: ^1.6.0
+  path_provider: ^2.1.5
   record: ">=5.2.0 <7.0.0"
+  sherpa_onnx: ^2.0.3
   sip_ua: ^1.1.0
 
 dev_dependencies:

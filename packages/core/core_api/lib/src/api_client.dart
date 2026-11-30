@@ -51,21 +51,22 @@ class FingerBellApi {
     'X-FingerBell-Client': clientId,
   };
 
-  Future<Map<String, dynamic>> get(String path, {Map<String, String>? query}) =>
-      _send(() => _client.get(config.endpoint(path, query), headers: _headers));
+  Future<Map<String, dynamic>> get(String path, {Map<String, String>? query, Duration? timeout}) =>
+      _send(() => _client.get(config.endpoint(path, query), headers: _headers), timeout: timeout);
 
-  Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) => _send(
+  Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body, Duration? timeout]) => _send(
     () => _client.post(
       config.endpoint(path),
       headers: _headers,
       body: jsonEncode(body ?? const <String, dynamic>{}),
     ),
+    timeout: timeout,
   );
 
-  Future<Map<String, dynamic>> _send(Future<http.Response> Function() request) async {
+  Future<Map<String, dynamic>> _send(Future<http.Response> Function() request, {Duration? timeout}) async {
     final http.Response response;
     try {
-      response = await request().timeout(timeout);
+      response = await request().timeout(timeout ?? this.timeout);
     } on TimeoutException {
       throw const ApiException(networkFailure);
     } on http.ClientException {

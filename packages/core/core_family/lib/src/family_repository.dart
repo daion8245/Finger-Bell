@@ -8,6 +8,8 @@ import 'results.dart';
 
 /// 핑거벨 백엔드와 주고받는 모든 기능. 실패하면 [ApiException]을 던집니다.
 abstract interface class FamilyRepository {
+  ApiConfig? get apiConfig;
+
   Future<FamilySnapshot> fetchState();
 
   /// 실시간 이벤트와 연결 상태. 실시간 연결이 없는 구현은 빈 스트림을 돌려줍니다.
@@ -44,7 +46,16 @@ abstract interface class FamilyRepository {
     required String audioBase64,
     String audioFormat = 'wav',
   });
-  Future<CallAnalysisResult> sendCallTranscript(String callId, {required String text});
+  Future<CallAnalysisResult> sendCallTranscript(
+    String callId, {
+    required String text,
+    String? speaker,
+    bool isPartial = false,
+    List<String>? conversation,
+    List<String>? matchedKeywords,
+    String? utteranceId,
+    bool emitCaption = true,
+  });
 
   Future<TransferPreview> assessTransfer(String memberId, TransferDraft draft);
   Future<TransferResult> submitTransfer(String memberId, TransferDraft draft);
@@ -96,6 +107,9 @@ class ApiFamilyRepository implements FamilyRepository {
 
   ApiFamilyRepository(this.api, {RealtimeChannel? realtime})
     : realtime = realtime ?? RealtimeChannel(api.config.websocket);
+
+  @override
+  ApiConfig get apiConfig => api.config;
 
   @override
   Stream<FamilyEvent> get events => realtime.events
@@ -233,8 +247,30 @@ class ApiFamilyRepository implements FamilyRepository {
   );
 
   @override
-  Future<CallAnalysisResult> sendCallTranscript(String callId, {required String text}) async =>
-      CallAnalysisResult.fromJson(await api.post('/calls/$callId/transcript', {'text': text}));
+  Future<CallAnalysisResult> sendCallTranscript(
+    String callId, {
+    required String text,
+    String? speaker,
+    bool isPartial = false,
+    List<String>? conversation,
+    List<String>? matchedKeywords,
+    String? utteranceId,
+    bool emitCaption = true,
+  }) async => CallAnalysisResult.fromJson(
+    await api.post(
+      '/calls/$callId/transcript',
+      {
+        'text': text,
+        if (speaker != null && speaker.isNotEmpty) 'speaker': speaker,
+        'is_partial': isPartial,
+        if (conversation != null && conversation.isNotEmpty) 'conversation': conversation,
+        if (matchedKeywords != null && matchedKeywords.isNotEmpty) 'matched_keywords': matchedKeywords,
+        if (utteranceId != null && utteranceId.isNotEmpty) 'utterance_id': utteranceId,
+        'emit_caption': emitCaption,
+      },
+      const Duration(seconds: 30),
+    ),
+  );
 
   @override
   Future<TransferPreview> assessTransfer(String memberId, TransferDraft draft) async =>

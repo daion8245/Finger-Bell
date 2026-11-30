@@ -4,9 +4,10 @@
 
 | 파일 | 역할 |
 | :--- | :--- |
-| `app/main.py` | FastAPI 앱 팩토리, 라우트, WebSocket(실시간 이벤트·WebRTC 연결 신호 `/api/v1/ws`, 실시간 통화 PCM16 음성 분석 스트림 `/api/v1/calls/{id}/audio/stream`), 1초마다 도는 타이머 |
-| `app/realtime_audio.py` | 메모리 전용 16kHz PCM16LE 적응형 VAD 세그멘터 + WebSocket 실시간 음성 분석 세션(`openai/whisper-large-v3-turbo` 부분/확정 전사, 즉시 규칙+RAG 경고, 비동기 LLM 정밀 판정) |
-| `app/service.py` | 업무 로직: 사건·주의 모드, 문자 수신·판정(위험 문자 보호자 알림·모의 푸시 포함), 통화 세션·신호·실시간 스트리밍 분석(부분/확정 전사·음성 조각·대본 문장), 송금·적금 해지·대출 판정(낮음/주의/위험)·보류(해제·연장·취소·재확인 및 보호자 알림), 보호자 연결 코드 발급·동의 기록, 불편한 점 의견 저장(`/feedback`), SOS 동결/해제, 결제 제어, 모드·한도, 상태 스냅샷 |
+| `app/main.py` | FastAPI 앱 팩토리, 라우트, WebSocket(실시간 이벤트·WebRTC 연결 신호 `/api/v1/ws`), 로컬 VAD 모델 배포(`/api/v1/stt/models/manifest`) 및 클라이언트 Whisper STT 런타임 설정(`/api/v1/stt/client-config`), 1초마다 도는 타이머 |
+| `app/stt_models.py` | 클라이언트 로컬 `Silero VAD INT8`(212 KB) + API 실패·오프라인 자동 대체용 공식 `SenseVoice 2024-07-17 INT8` 1회 배포·매니페스트 제공 |
+| `app/realtime_audio.py` | 하위 호환용 메모리 전용 16kHz PCM16LE 적응형 VAD + WS 음성 스트림 세션(모바일 앱은 온디바이스 로컬 STT 사용) |
+| `app/service.py` | 업무 로직: 사건·주의 모드, 문자 수신·판정(위험 문자 보호자 알림·모의 푸시 포함), 통화 세션·신호·대화 내용 정밀 검사(`POST /calls/{id}/transcript`, 최근 대화 문맥 + 키워드 기반 규칙/RAG/LLM 판정·원문 미저장), 송금·적금 해지·대출 판정(낮음/주의/위험)·보류(해제·연장·취소·재확인 및 보호자 알림), 보호자 연결 코드 발급·동의 기록, 불편한 점 의견 저장(`/feedback`), SOS 동결/해제, 결제 제어, 모드·한도, 상태 스냅샷 |
 | `app/domain/banking.py` | 가상 은행 확장(적금 만기 전 해지 이자 계산, 대출 상품·월 납입액/총 이자 계산)과 주의 모드 확인 질문·종합 판정 1차 규칙 |
 | `app/domain/sms.py` | 문자 1차 규칙 판정(기관 사칭·위험 키워드·링크·발신 번호 형태), 시연 문자 프리셋, 9절 정확도·오탐 검증용 가상 모음 |
 | `app/domain/call.py` | 통화 1차 규칙 판정(기관 사칭·안전 계좌·해지/대출 요구·비밀 강요·재촉), 시연 통화 대본(사기·정상), 9절 정확도·오탐 검증용 가상 문장 모음 |

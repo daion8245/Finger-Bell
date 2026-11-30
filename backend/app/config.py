@@ -1,4 +1,4 @@
-"""환경변수 기반 설정. 값은 FINGERBELL_ 접두어와 OPENROUTER_API_KEY를 씁니다.
+"""환경변수 기반 설정. 값은 FINGERBELL_ 접두어와 OPENROUTER_API_KEY, OPENAI_API_KEY를 씁니다.
 
 backend/.env(저장소에 올리지 않음)에 `이름=값`을 적어 두면 서버가 켜질 때 읽습니다. 이미 설정된 환경변수가 우선합니다.
 """
@@ -13,7 +13,14 @@ from pathlib import Path
 DEFAULT_DATABASE_URL = f"sqlite:///{(Path(__file__).resolve().parents[1] / 'fingerbell.db').as_posix()}"
 DEFAULT_RAG_INDEX_PATH = (Path(__file__).resolve().parents[1] / "data" / "index" / "phishing_rag_index.joblib").as_posix()
 DEFAULT_LLM_MODEL = "google/gemini-3.8-flash"
-DEFAULT_STT_MODEL = "openai/whisper-large-v3-turbo"
+DEFAULT_LLM_REASONING = "low"
+DEFAULT_CALL_SCREENER_MODEL = "google/gemini-3.8-flash"
+DEFAULT_CALL_SCREENER_REASONING = "low"
+DEFAULT_CALL_MAIN_MODEL = "gpt-6.2-sol"
+DEFAULT_CALL_MAIN_REASONING = "low"
+DEFAULT_OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+DEFAULT_STT_MODEL = "gpt-live-transcribe"
+DEFAULT_STT_API_URL = "wss://api.openai.com/v1/realtime?intent=transcription"
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
@@ -74,8 +81,21 @@ class Settings:
     # OpenRouter LLM · 음성인식(STT) 설정 (기획서 5.5, 6절). 키가 없으면 모의 게이트웨이로 동작합니다.
     openrouter_api_key: str = ""
     llm_model: str = DEFAULT_LLM_MODEL
-    llm_timeout_seconds: float = 5.0
+    llm_reasoning: str = DEFAULT_LLM_REASONING
+    llm_timeout_seconds: float = 10.0
+    # 1차 통화 위험 단어·표현 AI+RAG 스크리너 (OpenRouter google/gemini-3.8-flash, reasoning=low)
+    call_screener_model: str = DEFAULT_CALL_SCREENER_MODEL
+    call_screener_reasoning: str = DEFAULT_CALL_SCREENER_REASONING
+    call_screener_timeout_seconds: float = 12.0
+    # 2차 통화 전체 내역 정밀 판정 메인 AI+RAG (OpenAI 직접 API gpt-6.2-sol, reasoning=low)
+    openai_api_key: str = ""
+    openai_chat_url: str = DEFAULT_OPENAI_CHAT_URL
+    call_main_model: str = DEFAULT_CALL_MAIN_MODEL
+    call_main_reasoning: str = DEFAULT_CALL_MAIN_REASONING
+    call_main_timeout_seconds: float = 20.0
     stt_model: str = DEFAULT_STT_MODEL
+    stt_api_url: str = DEFAULT_STT_API_URL
+    stt_api_key: str = ""
     stt_timeout_seconds: float = 5.0
     # 실시간 음성 스트리밍 분석(WebSocket PCM16 + VAD) 파라미터
     stt_stream_sample_rate: int = 16000
@@ -100,7 +120,17 @@ class Settings:
         _load_env_file()
         origins = os.getenv("FINGERBELL_CORS_ORIGINS", "*")
         model = (os.getenv("FINGERBELL_LLM_MODEL") or "").strip() or cls.llm_model
+        llm_reasoning = (os.getenv("FINGERBELL_LLM_REASONING") or "").strip() or cls.llm_reasoning
+        screener_model = (os.getenv("FINGERBELL_CALL_SCREENER_MODEL") or "").strip() or cls.call_screener_model
+        screener_reasoning = (
+            os.getenv("FINGERBELL_CALL_SCREENER_REASONING") or ""
+        ).strip() or cls.call_screener_reasoning
+        openai_chat_url = (os.getenv("FINGERBELL_OPENAI_CHAT_URL") or "").strip() or cls.openai_chat_url
+        main_model = (os.getenv("FINGERBELL_CALL_MAIN_MODEL") or "").strip() or cls.call_main_model
+        main_reasoning = (os.getenv("FINGERBELL_CALL_MAIN_REASONING") or "").strip() or cls.call_main_reasoning
         stt_model = (os.getenv("FINGERBELL_STT_MODEL") or "").strip() or cls.stt_model
+        stt_api_url = (os.getenv("FINGERBELL_STT_API_URL") or "").strip() or cls.stt_api_url
+        stt_api_key = (os.getenv("FINGERBELL_STT_API_KEY") or "").strip()
         rag_path = (os.getenv("FINGERBELL_RAG_INDEX_PATH") or "").strip() or cls.rag_index_path
         return cls(
             database_url=os.getenv("FINGERBELL_DATABASE_URL", cls.database_url),
@@ -112,7 +142,23 @@ class Settings:
             pairing_code_seconds=_int("FINGERBELL_PAIRING_CODE_SECONDS", cls.pairing_code_seconds),
             openrouter_api_key=(os.getenv("OPENROUTER_API_KEY") or "").strip(),
             llm_model=model,
+            llm_reasoning=llm_reasoning,
+            llm_timeout_seconds=_float("FINGERBELL_LLM_TIMEOUT_SECONDS", cls.llm_timeout_seconds),
+            call_screener_model=screener_model,
+            call_screener_reasoning=screener_reasoning,
+            call_screener_timeout_seconds=_float(
+                "FINGERBELL_CALL_SCREENER_TIMEOUT_SECONDS", cls.call_screener_timeout_seconds
+            ),
+            openai_api_key=(os.getenv("OPENAI_API_KEY") or "").strip(),
+            openai_chat_url=openai_chat_url,
+            call_main_model=main_model,
+            call_main_reasoning=main_reasoning,
+            call_main_timeout_seconds=_float(
+                "FINGERBELL_CALL_MAIN_TIMEOUT_SECONDS", cls.call_main_timeout_seconds
+            ),
             stt_model=stt_model,
+            stt_api_url=stt_api_url,
+            stt_api_key=stt_api_key,
             stt_timeout_seconds=_float("FINGERBELL_STT_TIMEOUT_SECONDS", cls.stt_timeout_seconds),
             stt_stream_sample_rate=_int("FINGERBELL_STT_STREAM_SAMPLE_RATE", cls.stt_stream_sample_rate),
             stt_stream_partial_interval_ms=_int(

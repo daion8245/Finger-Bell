@@ -421,6 +421,7 @@ class FakeFamilyRepository implements FamilyRepository {
   Map<String, dynamic> snapshotJson;
   final List<String> calls = [];
   final List<Map<String, dynamic>> sentSignals = [];
+  final List<Map<String, dynamic>> inspectedTranscripts = [];
   final _events = StreamController<FamilyEvent>.broadcast();
   final _rtcSignals = StreamController<Map<String, dynamic>>.broadcast();
   final _connection = StreamController<bool>.broadcast();
@@ -442,6 +443,11 @@ class FakeFamilyRepository implements FamilyRepository {
     if (failNetwork) throw const ApiException(Failure('서버에 연결할 수 없어요.', 'network'));
     return value;
   }
+
+  ApiConfig? testApiConfig;
+
+  @override
+  ApiConfig? get apiConfig => testApiConfig;
 
   @override
   Stream<FamilyEvent> get events => _events.stream;
@@ -739,7 +745,26 @@ class FakeFamilyRepository implements FamilyRepository {
   }
 
   @override
-  Future<CallAnalysisResult> sendCallTranscript(String callId, {required String text}) {
+  Future<CallAnalysisResult> sendCallTranscript(
+    String callId, {
+    required String text,
+    String? speaker,
+    bool isPartial = false,
+    List<String>? conversation,
+    List<String>? matchedKeywords,
+    String? utteranceId,
+    bool emitCaption = true,
+  }) {
+    inspectedTranscripts.add({
+      'call_id': callId,
+      'text': text,
+      'speaker': speaker,
+      'is_partial': isPartial,
+      'conversation': conversation ?? const <String>[],
+      'matched_keywords': matchedKeywords ?? const <String>[],
+      'utterance_id': utteranceId,
+      'emit_caption': emitCaption,
+    });
     final now = DateTime.now().toUtc();
     final callJson = (snapshotJson['active_call'] as Map<String, dynamic>?) ??
         <String, dynamic>{

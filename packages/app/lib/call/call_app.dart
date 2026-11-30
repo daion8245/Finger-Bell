@@ -44,6 +44,7 @@ class CallApp extends StatefulWidget {
   final String? serverAddress;
   final Uri? initialLink;
   final RtcPeerSession Function()? rtcSessionFactory;
+  final CallVoiceAnalyzer Function()? voiceAnalyzerFactory;
   final CallChunkRecorder Function()? chunkRecorderFactory;
   final Duration callEndedAutoCloseDelay;
 
@@ -56,6 +57,7 @@ class CallApp extends StatefulWidget {
     this.serverAddress,
     this.initialLink,
     this.rtcSessionFactory,
+    this.voiceAnalyzerFactory,
     this.chunkRecorderFactory,
     this.callEndedAutoCloseDelay = const Duration(milliseconds: 900),
   });
@@ -83,6 +85,7 @@ class _CallAppState extends State<CallApp> {
   Object? _activeCallToken;
   String? _activeCallRouteId;
   String? _shownIncomingCallKey;
+  bool _sttPrewarmStarted = false;
 
   bool get _inCounterpart => _activeCounterpartToken != null;
   bool get _inCallRoute => _activeCallToken != null;
@@ -90,8 +93,30 @@ class _CallAppState extends State<CallApp> {
   RtcPeerSession _createRtcSession() =>
       widget.rtcSessionFactory?.call() ?? FlutterWebRtcPeerSession();
 
-  CallChunkRecorder _createChunkRecorder() =>
-      widget.chunkRecorderFactory?.call() ?? RecordChunkRecorder();
+  CallVoiceAnalyzer? _createVoiceAnalyzer() => widget.voiceAnalyzerFactory?.call();
+
+  CallChunkRecorder? _createChunkRecorder() => widget.chunkRecorderFactory?.call();
+
+  void _maybePrewarmLocalStt(CompanionScope scope) {
+    if (_sttPrewarmStarted) return;
+    if (widget.chunkRecorderFactory != null || widget.voiceAnalyzerFactory != null) return;
+    final config = scope.family.apiConfig;
+    if (config == null) return;
+    _sttPrewarmStarted = true;
+    unawaited(
+      LocalSttModelStore.instance
+          .ensureReady(config)
+          .then<void>((_) {})
+          .catchError((Object _) {
+            _sttPrewarmStarted = false;
+          }),
+    );
+  }
+
+  void _onStateSynced(CompanionScope scope) {
+    _maybePrewarmLocalStt(scope);
+    _checkIncomingCall(scope);
+  }
 
   void _goHomeKeypad() {
     _navKey.currentState?.popUntil((r) => r.isFirst);
@@ -269,6 +294,7 @@ class _CallAppState extends State<CallApp> {
             peerPhone: peerPhone,
             initialCallId: initialCallId,
             rtcSession: _createRtcSession(),
+            voiceAnalyzer: _createVoiceAnalyzer(),
             chunkRecorder: _createChunkRecorder(),
             endedAutoCloseDelay: widget.callEndedAutoCloseDelay,
           ),
@@ -374,7 +400,7 @@ class _CallAppState extends State<CallApp> {
       initialLink: widget.initialLink,
       onLink: _handleLink,
       onEvent: _handleEvent,
-      onStateSynced: _checkIncomingCall,
+      onStateSynced: _onStateSynced,
       builder: (context, scope) {
         final highContrast = context.fb.cardBorder != null;
         final shellState = context.watch<ShellCubit>().state;
@@ -1202,7 +1228,8 @@ class _CallScreenPage extends StatelessWidget {
   final String? peerName;
   final String? initialCallId;
   final RtcPeerSession rtcSession;
-  final CallChunkRecorder chunkRecorder;
+  final CallVoiceAnalyzer? voiceAnalyzer;
+  final CallChunkRecorder? chunkRecorder;
   final Duration endedAutoCloseDelay;
 
   const _CallScreenPage({
@@ -1210,7 +1237,8 @@ class _CallScreenPage extends StatelessWidget {
     required this.callerId,
     required this.calleeId,
     required this.rtcSession,
-    required this.chunkRecorder,
+    this.voiceAnalyzer,
+    this.chunkRecorder,
     required this.endedAutoCloseDelay,
     this.peerPhone,
     this.peerName,
@@ -1236,6 +1264,7 @@ class _CallScreenPage extends StatelessWidget {
             peerName: peerName,
             initialCallId: initialCallId,
             rtcSession: rtcSession,
+            voiceAnalyzer: voiceAnalyzer,
             chunkRecorder: chunkRecorder,
             endedAutoCloseDelay: endedAutoCloseDelay,
           ),
@@ -1247,11 +1276,11 @@ class _CallScreenPage extends StatelessWidget {
 
 class _CounterpartScreenPage extends StatelessWidget {
   final RtcPeerSession Function() rtcSessionFactory;
-  final CallChunkRecorder chunkRecorder;
+  final CallChunkRecorder? chunkRecorder;
 
   const _CounterpartScreenPage({
     required this.rtcSessionFactory,
-    required this.chunkRecorder,
+    this.chunkRecorder,
   });
 
   @override

@@ -13,6 +13,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var toneGenerator: ToneGenerator? = null
     private var linksChannel: MethodChannel? = null
+    private var webRtcAudioTap: WebRtcAudioTap? = null
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -131,6 +132,8 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        webRtcAudioTap?.dispose()
+        webRtcAudioTap = WebRtcAudioTap(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     private fun readSharedPrefsFromProvider(): Map<String, Any> {
@@ -158,6 +161,11 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        try {
+            webRtcAudioTap?.dispose()
+        } catch (_: Exception) {
+        }
+        webRtcAudioTap = null
         try {
             toneGenerator?.release()
         } catch (_: Exception) {

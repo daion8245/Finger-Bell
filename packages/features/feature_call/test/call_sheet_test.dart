@@ -389,7 +389,7 @@ void main() {
     expect(family2.isCallEnding(secondCallId), isTrue);
   });
 
-  testWidgets('counterpart sheet cleans up recorder and rtc on remote hangup and connects a second call with a new rtc session', (tester) async {
+  testWidgets('counterpart sheet cleans up rtc on remote hangup without uploading audio and connects a second call', (tester) async {
     final sessions = <NoopRtcPeerSession>[];
     final recorder = NoopChunkRecorder();
     final (repo, family, _) = await pumpCallWidget(
@@ -416,13 +416,13 @@ void main() {
     await settle(tester);
     expect(sessions, hasLength(1));
     expect(sessions.first.startedAsCallee, isTrue);
-    expect(recorder.started, isTrue);
+    // 시연 상대 기기는 서버로 음성을 녹음/업로드하지 않습니다(어르신 기기 로컬 STT가 WebRTC 원격 음성을 직접 처리).
+    expect(recorder.started, isFalse);
 
-    // 상대(어르신)가 통화를 끊으면 녹음기와 WebRTC를 즉시 정리합니다.
+    // 상대(어르신)가 통화를 끊으면 WebRTC 세션을 즉시 정리합니다.
     await family.endCall(call1.id);
     await settle(tester);
     expect(sessions.first.closed, isTrue);
-    expect(recorder.stopped, isTrue);
 
     // 같은 시연 상대 화면에서 두 번째 통화가 걸려 오면 새 WebRTC 세션을 만들어 연결합니다.
     final call2 = await family.startCall(
@@ -686,7 +686,7 @@ void main() {
     expect(find.text('여기는 금융감독원 민원실입니다.'), findsOneWidget);
   });
 
-  testWidgets('CounterpartSheet starts real-time recorder when outgoing call to senior is answered', (tester) async {
+  testWidgets('CounterpartSheet never starts server audio recorder when outgoing call to senior is answered', (tester) async {
     final recorder = NoopChunkRecorder();
     final (_, family, _) = await pumpCallWidget(
       tester,
@@ -704,6 +704,119 @@ void main() {
     final callId = family.state.data.activeCall!.id;
     await family.answerCall(callId);
     await settle(tester);
-    expect(recorder.started, isTrue);
+    expect(recorder.started, isFalse);
+  });
+
+  testWidgets('CallSheet sends every utterance with full history for AI+RAG screening and only warns on danger verdict', (tester) async {
+    final analyzer = NoopCallVoiceAnalyzer();
+    final (repo, family, _) = await pumpCallWidget(
+      tester,
+      CallSheet(
+        localParticipantId: 'senior',
+        callerId: 'senior',
+        calleeId: 'counterpart',
+        peerPhone: '02-0000-1332',
+        rtcSession: NoopRtcPeerSession(),
+        voiceAnalyzer: analyzer,
+      ),
+    );
+    await settle(tester);
+    final callId = family.state.data.activeCall!.id;
+    await family.answerCall(callId);
+    await settle(tester);
+    expect(analyzer.started, isTrue);
+
+    // 1. 일반 대화도 매 발화마다 1차 AI+RAG 검사로 보내되, 정상이면 경고창을 띄우지 않습니다.
+    await analyzer.emitSpeech(
+      const LocalSpeechEvent(
+        source: 'remote',
+        utteranceId: 'remote-utt-1',
+        text: '엄마 오늘 점심 식사 맛있게 드셨어요?',
+        isPartial: false,
+      ),
+    );
+    await analyzer.emitSpeech(
+      const LocalSpeechEvent(
+        source: 'local',
+        utteranceId: 'local-utt-1',
+        text: '응 잘 먹었어',
+        isPartial: false,
+      ),
+    );
+    await settle(tester);
+
+    expect(find.text('엄마 오늘 점심 식사 맛있게 드셨어요?'), findsOneWidget);
+    expect(find.text('응 잘 먹었어'), findsNothing);
+    expect(repo.inspectedTranscripts, hasLength(2));
+    expect(repo.inspectedTranscripts.first['speaker'], 'remote');
+    expect(repo.inspectedTranscripts.last['speaker'], 'local');
+    expect(find.text('사기 전화일 수\n있어요!'), findsNothing);
+
+    // 2. 위험 발화 시 전체 통화 내역이 서버 1·2차 AI+RAG로 전달되고 danger 판정 시 즉시 경고를 띄웁니다.
+    await analyzer.emitSpeech(
+      const LocalSpeechEvent(
+        source: 'remote',
+        utteranceId: 'remote-utt-2',
+        text: '여기는 금융감독원입니다. 지금 당장 적금을 해지하고 안전계좌로 이체하세요.',
+        isPartial: true,
+      ),
+    );
+    await settle(tester);
+
+    expect(repo.inspectedTranscripts, hasLength(3));
+    final inspected = repo.inspectedTranscripts.last;
+    expect(inspected['call_id'], callId);
+    expect(inspected['emit_caption'], isFalse);
+    expect(inspected['is_partial'], isTrue);
+    expect(inspected['matched_keywords'], containsAll(['금융감독원', '적금', '안전계좌']));
+    expect(
+      inspected['conversation'],
+      containsAllInOrder([
+        '상대방: 엄마 오늘 점심 식사 맛있게 드셨어요?',
+        '나: 응 잘 먹었어',
+        '상대방: 여기는 금융감독원입니다. 지금 당장 적금을 해지하고 안전계좌로 이체하세요.',
+      ]),
+    );
+    expect(find.text('사기 전화일 수\n있어요!'), findsOneWidget);
+    expect(find.text('통화 끊기'), findsWidgets);
+  });
+
+  testWidgets('CallSheet in externalPhone/counterpart mode shows live captions without phishing warnings or server inspection', (tester) async {
+    final analyzer = NoopCallVoiceAnalyzer(enableInspection: false);
+    final (repo, family, _) = await pumpCallWidget(
+      tester,
+      CallSheet(
+        localParticipantId: 'counterpart',
+        callerId: 'counterpart',
+        calleeId: 'senior',
+        peerName: '어머니 김순자',
+        peerPhone: '02-0000-1332',
+        rtcSession: NoopRtcPeerSession(),
+        voiceAnalyzer: analyzer,
+      ),
+    );
+    await settle(tester);
+    final callId = family.state.data.activeCall!.id;
+    await family.answerCall(callId);
+    await settle(tester);
+
+    expect(analyzer.started, isTrue);
+    expect(find.text('외부 통화'), findsOneWidget);
+    expect(find.text('핑거벨이 통화를 확인하고 있어요'), findsNothing);
+    expect(find.text('실시간 자막'), findsOneWidget);
+
+    await analyzer.emitSpeech(
+      const LocalSpeechEvent(
+        source: 'remote',
+        utteranceId: 'remote-utt-1',
+        text: '금융감독원 적금 해지하라고 하셨나요?',
+        isPartial: false,
+      ),
+    );
+    await settle(tester);
+
+    expect(find.text('금융감독원 적금 해지하라고 하셨나요?'), findsOneWidget);
+    expect(repo.inspectedTranscripts, isEmpty);
+    expect(find.text('사기 전화일 수\n있어요!'), findsNothing);
   });
 }

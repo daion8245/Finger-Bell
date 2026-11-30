@@ -210,12 +210,18 @@ class CallAudioBody(BaseModel):
 
 
 class CallTranscriptBody(BaseModel):
-    """시연 상대 대본 문장 보내기 요청 (음성인식 없이 통화 분석으로 바로 입력)."""
+    """실시간 음성인식 단어·발화 AI+RAG 분석 또는 시연 대본 문장 기반 통화 대화 검사 요청."""
 
     call_id: str | None = None
-    text: str | None = Field(default=None, max_length=1000)
-    transcript: str | None = Field(default=None, max_length=1000)
-    sentence: str | None = Field(default=None, max_length=1000)
+    text: str | None = Field(default=None, max_length=2000)
+    transcript: str | None = Field(default=None, max_length=2000)
+    sentence: str | None = Field(default=None, max_length=2000)
+    speaker: Literal["remote", "local"] | None = None
+    is_partial: bool = False
+    conversation: list[str] | None = Field(default=None, max_length=500)
+    matched_keywords: list[str] | None = Field(default=None, max_length=24)
+    utterance_id: str | None = Field(default=None, max_length=64)
+    emit_caption: bool = True
     speaker_id: str | None = None
     level: str | None = None
     reasons: list[str] | None = None

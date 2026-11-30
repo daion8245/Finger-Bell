@@ -81,12 +81,12 @@ class _UpgradingDangerLlmGateway(MockLlmGateway):
         return super().judge_call(transcript, first_pass, rag_result=rag_result)
 
 
-def test_default_stt_model_is_whisper_large_v3_turbo_and_hallucination_filter_preserves_real_speech():
-    assert DEFAULT_STT_MODEL == "openai/whisper-large-v3-turbo"
+def test_default_stt_model_is_gpt_live_transcribe_and_hallucination_filter_preserves_real_speech():
+    assert DEFAULT_STT_MODEL == "gpt-live-transcribe"
     gw = OpenRouterSttGateway(api_key="sk-or-test")
-    assert gw.model == "openai/whisper-large-v3-turbo"
+    assert gw.model == "gpt-live-transcribe"
     req = gw.build_request_body("UklGRiQAAABXQVZF", "wav")
-    assert req["model"] == "openai/whisper-large-v3-turbo"
+    assert req["model"] == "gpt-live-transcribe"
 
     # Whisper 무음 환각 문구는 제거합니다.
     for artifact in (
@@ -200,7 +200,7 @@ def test_ws_realtime_audio_stream_emits_live_partial_caption_and_immediate_warni
             assert ws_events.receive_json()["type"] == "hello"
             ready = ws_audio.receive_json()
             assert ready["type"] == "ready"
-            assert ready["stt_model"] == "openai/whisper-large-v3-turbo"
+            assert ready["stt_model"] == "gpt-live-transcribe"
             assert ready["mode"] == "realtime"
 
             # 1. 발화 도중(침묵 전)에도 부분 자막 + 즉시 위험 경고가 먼저 도착해야 합니다.

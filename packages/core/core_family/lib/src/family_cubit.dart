@@ -79,6 +79,9 @@ class FamilyCubit extends Cubit<FamilyState> {
   Stream<Map<String, dynamic>> get rtcSignals => _repo.rtcSignals;
   void sendRtcSignal(Map<String, dynamic> signal) => _repo.sendRtcSignal(signal);
 
+  /// 백엔드 연결 설정(온디바이스 STT 모델 캐시 다운로드 등에 사용, 테스트 모의 저장소에서는 null).
+  ApiConfig? get apiConfig => _repo.apiConfig;
+
   /// 통화 실시간 PCM16LE 음성 스트리밍 WebSocket 주소(테스트용 모의 저장소에서는 null).
   Uri? callAudioStreamUri(String callId, {int sampleRate = 16000, int channels = 1}) =>
       _repo.callAudioStreamUri(callId, sampleRate: sampleRate, channels: channels);
@@ -243,8 +246,31 @@ class FamilyCubit extends Cubit<FamilyState> {
     return result;
   }
 
-  Future<CallAnalysisResult> sendCallTranscript(String callId, {required String text}) =>
-      _act(() => _repo.sendCallTranscript(callId, text: text));
+  Future<CallAnalysisResult> sendCallTranscript(
+    String callId, {
+    required String text,
+    String? speaker,
+    bool isPartial = false,
+    List<String>? conversation,
+    List<String>? matchedKeywords,
+    String? utteranceId,
+    bool emitCaption = true,
+  }) async {
+    final result = await _repo.sendCallTranscript(
+      callId,
+      text: text,
+      speaker: speaker,
+      isPartial: isPartial,
+      conversation: conversation,
+      matchedKeywords: matchedKeywords,
+      utteranceId: utteranceId,
+      emitCaption: emitCaption,
+    );
+    if (emitCaption || result.isDanger || result.cautionMode) {
+      await refresh();
+    }
+    return result;
+  }
 
   // ---------------------------------------------------------------- 송금 · 적금 해지 · 대출 · 결제
   Future<TransferPreview> assessTransfer(String memberId, TransferDraft draft) => _repo.assessTransfer(memberId, draft);

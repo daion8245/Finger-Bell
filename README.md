@@ -57,7 +57,7 @@ flowchart LR
 | **앱 3개 · 연결 · 설정 공유** | `fingerbell`(**핑거벨**)·`sms`(**핑거벨 문자**)·`call`(**핑거벨 전화**) flavor를 한 명령으로 빌드·설치합니다. 같은 인증서로 서명하고 패키지 이름·설치 이름·런처 아이콘으로 구분합니다. `AppLinks`(`fingerbell://bank\|sms\|call`)로 화면을 열고, 서명 권한 `ContentProvider`(`SharedPrefsProvider`)로 역할과 5개 설정(큰 글씨·고대비·음성 안내·경고음·진동)을 공유합니다. | 구현됨 (`build.gradle.kts` · `MainActivity.kt` · `SharedPrefsProvider.kt` · `app_links.dart` · `CompanionApp`) |
 | **수신 범위** | 문자 알림과 걸려 오는 전화는 세 앱 중 하나가 화면에 떠 있을 때만 받습니다. 앱이 닫혀 있거나 화면이 꺼져 있으면 받지 못하고, 다시 열면 서버 상태로 따라잡습니다. | 구현됨 (`AppShell` · `SmsApp` · `CallApp` · `CompanionApp`) |
 | **문자 감지 (핑거벨 문자 앱)** | **핑거벨 문자** 앱(Figma 1단계 모양의 시연용 문자 앱)에서 시연 문자의 내용과 링크를 분석합니다(규칙 1차 → OpenRouter LLM 최종). 최신순 대화 목록과 받은 문자 말풍선으로 보여 주며, 위험·주의 문자면 말풍선 아래 알림 띠에 경고와 쉬운 설명·`[사기 신고·도움]`을 붙이고 주의 모드를 시작하며 링크를 차단합니다. 말풍선 속 번호나 대화 상단 전화 버튼을 누르면 **핑거벨 전화** 앱으로 연결합니다. | 구현됨 (`backend/app/domain/sms.py` · `backend/app/integrations.py` · `SmsApp` · `feature_sms`) |
-| **통화 감지 (핑거벨 전화 앱)** | **핑거벨 전화** 앱의 인터넷 음성 통화(WebRTC) 음성을 글자로 바꿔 실시간으로 분석하고(규칙 1차 → OpenRouter LLM 최종), 사기 징후가 잡히면 통화 중에 큰 경고·진동·경고음·`[통화 끊기]`를 띄우고 보호자에게 알립니다. 시연 상대 화면의 대본 문장 보내기도 제공합니다. | 구현됨 (`backend/app/domain/call.py` · `backend/app/integrations.py` · `CallApp` · `feature_call`) |
+| **통화 감지 (핑거벨 전화 앱)** | **핑거벨 전화** 앱의 인터넷 음성 통화(WebRTC) 음성을 우리 백엔드로 보내지 않고, 기기 내 `WebRtcAudioTap` + 로컬 `Silero VAD`(212 KB)로 발화만 잘라 클라이언트에서 직접 `openai/whisper-large-v3-turbo` API로 실시간 전사합니다. 로컬에서 보이스피싱 의심 키워드가 감지될 때만 최근 대화 문맥을 백엔드(규칙 + KorCCVi RAG + OpenRouter LLM)로 보내 정밀 검사하고, 위험 판정 시 통화 중에 큰 경고·진동·경고음·`[통화 끊기]`를 띄우고 보호자에게 알립니다. 시연 상대 화면의 대본 문장 보내기도 제공합니다. | 구현됨 (`WebRtcAudioTap.kt` · `feature_call` · `backend/app/stt_models.py` · `backend/app/domain/call.py` · `backend/app/integrations.py`) |
 | **주의 모드** | 위험 문자나 위험 통화가 감지되면 24시간 유지됩니다. 본인은 끌 수 없고 보호자는 끝낼 수 있습니다. | 구현됨 (`backend/app/service.py` · `feature_guardian`) |
 | **확인 질문과 종합 판정** | 주의 모드 중 적금·예금 해지, 큰 금액 송금, 대출 한도 조회·신청을 시도하면 AI가 앞선 연락에 맞춘 질문을 하고, 규칙·점수 1차와 LLM 최종으로 낮음 / 주의 / 위험을 정합니다. | 구현됨 (`backend/app/domain/banking.py` · `backend/app/integrations.py` · `core_ui` · `feature_transfer`) |
 | **거래 보류** | 위험 판정 거래(송금·적금 해지·대출 신청)를 30분 멈춥니다. 보호자는 해제·연장, 본인은 취소할 수 있고, 보호자 응답이 없으면 본인이 다시 확인해야 진행됩니다. | 구현됨 (`backend/app/service.py` · `feature_transfer` · `feature_guardian`) |
@@ -145,7 +145,7 @@ flowchart TD
         PUSH["푸시 · SMS (모의)"]
     end
     SMS --> INC
-    CALL -- "실시간 PCM16 음성 스트림 / 대본 문장" --> INC
+    CALL -- "키워드 감지 시 최근 대화 문맥 / 대본 문장" --> INC
     INC --> JUDGE
     BANK -- "송금 · 해지 · 대출" --> JUDGE --> HOLD
     BANK -- "결제" --> MODE
@@ -160,8 +160,8 @@ flowchart TD
 | 앱 | Flutter 모노레포(Pub Workspaces + Melos). Android 앱 3개(`핑거벨`·`핑거벨 문자`·`핑거벨 전화`) | 구현됨 |
 | 서버 | FastAPI + SQLite. 위험 판정, 타이머, 실시간 이벤트 | 구현됨 |
 | 실시간 | `GET /api/v1/state` + `WS /api/v1/ws` (WebRTC `ready` → `offer` → `answer` → `ice` 신호 전달 포함) | 구현됨 |
-| 통화 | **핑거벨 전화** 앱의 WebRTC 직접 연결 (`flutter_webrtc`, `iceServers: []`, 음성 전용) + 실시간 PCM16LE 스트리밍 (`record` → `WS /api/v1/calls/{id}/audio/stream`) | 구현됨 (`CallApp` · `feature_call`, 실기기 미확인) |
-| 음성인식(STT) | 1순위 OpenRouter `openai/whisper-large-v3-turbo` (`POST /api/v1/audio/transcriptions`) + 서버 VAD 실시간 스트림 분할, 2순위 기기 내 음성인식 | 1순위 OpenRouter 실시간 스트리밍 구현됨 (`backend/app/realtime_audio.py`, `backend/app/integrations.py`) · 2순위 기기 내 음성인식은 미구현 |
+| 통화 | **핑거벨 전화** 앱의 WebRTC 직접 연결 (`flutter_webrtc`, `iceServers: []`, 음성 전용) + Android `WebRtcAudioTap` 재생/녹음 분기(마이크 충돌 없음) | 구현됨 (`CallApp` · `feature_call` · `WebRtcAudioTap.kt`) |
+| 음성인식(STT) | 로컬 `Silero VAD INT8`(212 KB) + 1순위 클라이언트 직접 `openai/whisper-large-v3-turbo` API 호출 + 2순위 API 불가·오프라인 시 공식 `SenseVoice 2024-07-17 INT8` 로컬 자동 대체 + 키워드 트리거 시에만 백엔드 대화 정밀 검사(`POST /api/v1/calls/{id}/transcript`) | 구현됨 (`feature_call` · `WebRtcAudioTap.kt` · `backend/app/stt_models.py`) |
 | LLM | OpenRouter. 인터넷이나 키가 없으면 규칙·점수 판정만 | 문자·통화·확인 질문·사건 종합 판정 구현됨 (`backend/app/integrations.py`) |
 | 외부 연동 | 오픈뱅킹·푸시·SMS 모의 어댑터 | 구현됨 |
 
@@ -170,9 +170,8 @@ flowchart TD
 실기기가 없어 기획서 10절의 1단계(통화·음성인식 스파이크)를 건너뛰고 아래 가정을 확정해 구현했습니다. 아래 항목들은 **실기기에서 확인하지 못했습니다.**
 
 - **WebRTC 연결 순서**: 받는 쪽이 `[전화 받기]`를 눌러 연결 준비를 마치면 `ready` 신호를 보내고, 발신 쪽은 `ready`를 받은 뒤 `offer`를 만들어 보내며, 이어서 `answer` → `ice` 순서로 교환합니다(받기 → `ready` → `offer` → `answer` → `ice`). 원격 설명(`setRemoteDescription`) 설정 전에 도착한 ICE 후보는 대기열에 모아 두었다가 설정 뒤에 반영하며, 화면에 연결 상태(`"음성 연결 중"` / `"음성 연결됨"` / `"음성을 연결하지 못했어요"`)를 표시합니다.
-- **음성 수집 및 실시간 전사**: 말하는 쪽 기기가 마이크 소리를 16kHz 16-bit 모노 **연속 PCM 스트림(`record.startStream`)** 으로 `WS /api/v1/calls/{call_id}/audio/stream`에 전송하고, 서버가 메모리 내 적응형 VAD로 발화를 실시간 분할해 `openai/whisper-large-v3-turbo`로 전사합니다. 말하는 중에도 1초 주기로 부분 자막(`call_caption`)과 규칙+RAG 초고속 위험 경고를 즉시 내보내고, 발화가 끝나면 LLM+RAG 정밀 분석을 비동기로 보강합니다. 스트림이 불가한 환경에서는 짧은 WAV 조각 업로드(`POST /api/v1/calls/{call_id}/audio`)로 자동 대체합니다.
-- **마이크 동시 사용 충돌 대비**: Android 실기기에서 WebRTC 통화(`flutter_webrtc`)와 조각 녹음(`record`)이 마이크를 동시에 쓰지 못할 수 있습니다. 그래서 **녹음이 실패해도 통화는 끊기지 않도록** 녹음 코드를 `packages/features/feature_call/lib/src/chunk_recorder.dart` 한 파일에 모으고, 실패하면 통화 화면에 `"음성 분석을 쓸 수 없어요"`를 글자로 보여 줍니다.
-- **2순위 기기 내 음성인식**: 통화 중 동작 여부를 실기기에서 확인하지 못해 **미구현(1단계 스파이크 필요)** 상태입니다.
+- **로컬 VAD + 클라이언트 직접 Whisper Turbo 전사(오프라인 자동 로컬 대체) 및 키워드 트리거**: Android 네이티브 `WebRtcAudioTap.kt`가 `flutter_webrtc`의 재생(상대방)·녹음(내 목소리) 오디오 스트림을 직접 분기해 16kHz 모노 PCM16LE로 변환하므로 마이크 점유 충돌이 발생하지 않습니다. 앱 수명 동안 상주하는 단일 백그라운드 Isolate(`PersistentSpeechIsolate`)의 `Silero VAD INT8`(212 KB)가 침묵을 제거해 실제 발화 구간만 잘라내고, 1순위로 클라이언트에서 직접 `openai/whisper-large-v3-turbo` API를 호출합니다(우리 백엔드 서버는 음성을 받지 않음). 오프라인·네트워크 오류·API 키 미설정 시에는 같은 발화 구간을 기기 내 공식 `SenseVoice 2024-07-17 INT8` 모델로 즉시 자동 대체하며, 로컬 키워드 감지기(`LocalInspectionGate`)에서 보이스피싱 의심 키워드가 포착될 때만 메모리 내 최근 대화 문맥을 `POST /api/v1/calls/{call_id}/transcript`로 전송해 서버의 규칙 + KorCCVi RAG + OpenRouter LLM 정밀 판정을 받습니다.
+- **초경량 VAD·대체 모델 캐시 및 런타임 키 전달**: 기기 저장소에 `silero_vad.int8.onnx`(212 KB)를 즉시 캐시하고 공식 `SenseVoice 2024-07-17` 대체 모델은 백그라운드에서 1회 캐시합니다. Whisper API 설정은 `/api/v1/stt/client-config`에서 앱 메모리로만 전달받아 APK·저장소에 키를 하드코딩하지 않으며, 초기화에 실패해도 통화는 끊기지 않고 화면에 `"음성 분석을 쓸 수 없어요"`를 표시합니다.
 - **OpenRouter 실제 LLM·STT 호출**: 코드와 HTTP 조립·파싱·실패 대체 테스트(`MockTransport`)는 구현했지만, 실제 `OPENROUTER_API_KEY`를 넣은 실서버 호출 품질은 수동 평가(`backend/scripts/eval_llm.py`)로 확인이 필요합니다.
 - **TalkBack · 실제 경고음 · 카메라 QR · 3대 실기기 시연**: 시맨틱 트리와 `ToneGenerator` 채널 호출, 앱 3개 간 전환·설정 공유는 위젯 테스트와 에뮬레이터에서 확인했으나, 실제 기기에서의 TalkBack 읽기 순서·초점 이동, 실제 경고음 출력, 카메라 QR 스캔(`mobile_scanner`), 기기 3대 동시 시연(WebRTC 음성 통화 포함)은 실기기에서 확인하지 못했습니다.
 - **시연 상대 화면의 대본 문장 보내기**: 음성인식이나 마이크 제약에 시연이 막히지 않도록 **핑거벨 전화** 앱의 시연 상대 화면에서 대본 문장을 누르면 음성인식을 거치지 않고 글자 그대로 서버 통화 분석(`POST /api/v1/calls/{call_id}/transcript`)으로 들어갑니다. 화면에는 `"음성인식 없이 문장을 보냅니다"`라고 표시합니다.
@@ -300,7 +299,7 @@ $env:FINGERBELL_ASTERISK_ARI = 'http://127.0.0.1:8088/ari'; .\run-backend.ps1 -L
 | :--- | :--- |
 | `POST /api/v1/sms/receive` (`GET /api/v1/sms`) | 시연 문자 수신 및 위험 판정(규칙 1차 → LLM 최종). 위험이면 24시간 주의 모드 시작 및 사건 요약 기록 / 발신 번호별 대화·문자 목록 조회 |
 | `POST /api/v1/calls/start` · `/calls/{id}/answer` · `/calls/{id}/end` (`GET /api/v1/calls`, `/calls/scripts`) | 통화 발신·수신·종료 및 시연 대본 조회. 어르신·아이 ↔ 시연 상대 통화만 분석 대상으로 표시하고 보호자 ↔ 가족 통화는 분석하지 않음 |
-| `WS /api/v1/calls/{id}/audio/stream` · `POST /api/v1/calls/{id}/audio` · `/calls/{id}/transcript` · `/calls/{id}/signal` | 실시간 PCM16LE 음성 스트리밍(VAD → `openai/whisper-large-v3-turbo` → 즉시 자막·규칙/RAG 경고 + 비동기 LLM 정밀 분석) / REST 음성 조각 업로드 / 대본 문장 보내기 / WebRTC 연결 신호 전달. 원문은 저장하지 않고 사기 징후 감지 시 실시간 경고 이벤트·보호자 알림·주의 모드 시작·사건 요약 기록 |
+| `POST /api/v1/calls/{id}/transcript` · `GET /api/v1/stt/models/manifest` · `POST /api/v1/calls/{id}/signal` | 로컬 STT 키워드 트리거 대화 문맥 정밀 검사(규칙 + KorCCVi RAG + LLM) / 대본 문장 보내기 / 온디바이스 STT 모델 1회 배포 / WebRTC 연결 신호 전달. 원문은 저장하지 않고 사기 징후 감지 시 실시간 경고 이벤트·보호자 알림·주의 모드 시작·사건 요약 기록 |
 | `POST /api/v1/security/sos-freeze` (`/api/v1/emergency/freeze`) | SOS 동결. `user_id`, `trigger_type`(SHAKE_MOTION / LONG_PRESS / GUARDIAN_REMOTE), `sensor_intensity` → `status`, `frozen_accounts_count`, `freeze_expires_at`, `guardian_notified` |
 | `POST /api/v1/security/caution-mode/release` | 보호자의 가족 주의 모드(24시간) 해제 |
 | `POST /api/v1/transaction/assess` | 송금 전 AI 안심 점검 (저장하지 않음) |

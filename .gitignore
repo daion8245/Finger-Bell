@@ -59,3 +59,6 @@ __pycache__/
 .codex/
 # Claude Flow runtime data
 # Environment variables
+
+# On-device STT ONNX model cache
+backend/data/stt_models/

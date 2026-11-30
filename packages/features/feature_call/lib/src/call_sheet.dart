@@ -10,6 +10,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'call_colors.dart';
 import 'chunk_recorder.dart';
+import 'local_call_analyzer.dart';
+import 'local_keyword_detector.dart';
+import 'local_speech_engine.dart';
 import 'rtc_session.dart';
 
 /// 휴대폰 통화 화면 시트를 엽니다 (기획서 5.3).
@@ -22,8 +25,8 @@ Future<void> openCallSheet(
   String? peerName,
   String? initialCallId,
   RtcPeerSession? rtcSession,
+  CallVoiceAnalyzer? voiceAnalyzer,
   CallChunkRecorder? chunkRecorder,
-  CallAudioStreamChannel Function(Uri uri)? audioStreamFactory,
   Duration endedAutoCloseDelay = const Duration(milliseconds: 900),
 }) => showFbSheet<void>(
   context,
@@ -35,8 +38,8 @@ Future<void> openCallSheet(
     peerName: peerName,
     initialCallId: initialCallId,
     rtcSession: rtcSession,
+    voiceAnalyzer: voiceAnalyzer,
     chunkRecorder: chunkRecorder,
-    audioStreamFactory: audioStreamFactory,
     endedAutoCloseDelay: endedAutoCloseDelay,
   ),
 );
@@ -50,8 +53,8 @@ class CallSheet extends StatefulWidget {
   final String? peerName;
   final String? initialCallId;
   final RtcPeerSession? rtcSession;
+  final CallVoiceAnalyzer? voiceAnalyzer;
   final CallChunkRecorder? chunkRecorder;
-  final CallAudioStreamChannel Function(Uri uri)? audioStreamFactory;
   final Duration endedAutoCloseDelay;
 
   const CallSheet({
@@ -63,8 +66,8 @@ class CallSheet extends StatefulWidget {
     this.peerName,
     this.initialCallId,
     this.rtcSession,
+    this.voiceAnalyzer,
     this.chunkRecorder,
-    this.audioStreamFactory,
     this.endedAutoCloseDelay = const Duration(milliseconds: 900),
   });
 
@@ -75,8 +78,8 @@ class CallSheet extends StatefulWidget {
 class _CallSheetState extends State<CallSheet> {
   late final FamilyCubit _family;
   late final RtcPeerSession _rtc;
-  late final CallChunkRecorder _recorder;
-  CallAudioStreamChannel? _audioStream;
+  CallVoiceAnalyzer? _voiceAnalyzer;
+  CallChunkRecorder? _legacyRecorder;
   final FocusNode _hangupFocus = FocusNode();
 
   StreamSubscription<FamilyEvent>? _eventSub;
@@ -95,13 +98,14 @@ class _CallSheetState extends State<CallSheet> {
   bool _muted = false;
   bool _speakerphone = false;
   String? _rtcStatus;
+  String? _voiceStatus;
   String? _recordingError;
   bool _warningAnnounced = false;
   bool _warningDismissed = false;
   bool _showEndedResult = false;
   String? _eventWarningExplanation;
   List<String> _eventWarningReasons = const [];
-  // 실시간 자막: 서버가 상대방 음성(부분/확정)이나 대본을 인식할 때마다 보내는 call_caption 이벤트. 화면에만 두고 저장하지 않습니다.
+  // 실시간 자막: 로컬 온디바이스 STT 결과와 시연 대본 call_caption 이벤트. 화면에만 두고 저장하지 않습니다.
   final List<({String? id, String at, String text, bool partial})> _captions = [];
 
   @override
@@ -109,7 +113,18 @@ class _CallSheetState extends State<CallSheet> {
     super.initState();
     _family = context.read<FamilyCubit>();
     _rtc = widget.rtcSession ?? FlutterWebRtcPeerSession();
-    _recorder = widget.chunkRecorder ?? RecordChunkRecorder();
+    final isProtectedLocal = widget.localParticipantId != 'counterpart';
+    if (widget.voiceAnalyzer != null) {
+      _voiceAnalyzer = widget.voiceAnalyzer;
+    } else if (widget.chunkRecorder != null) {
+      _legacyRecorder = widget.chunkRecorder;
+    } else {
+      _voiceAnalyzer = OnDeviceCallVoiceAnalyzer(
+        includeRemote: true,
+        includeLocal: isProtectedLocal,
+        enableInspection: isProtectedLocal,
+      );
+    }
     _callId = widget.initialCallId;
 
     _eventSub = _family.events.listen(_onFamilyEvent);
@@ -136,8 +151,8 @@ class _CallSheetState extends State<CallSheet> {
     _endedTimer?.cancel();
     _eventSub?.cancel();
     _signalSub?.cancel();
-    _closeAudioStream();
-    _recorder.stop();
+    unawaited(_voiceAnalyzer?.stop());
+    unawaited(_legacyRecorder?.stop());
     _rtc.close();
     final id = _callId;
     if (id != null && !_serverEnded && !_family.isClosed) {
@@ -165,17 +180,9 @@ class _CallSheetState extends State<CallSheet> {
     setState(() => _rtcStatus = statusText);
   }
 
-  void _closeAudioStream() {
-    final stream = _audioStream;
-    _audioStream = null;
-    if (stream != null) {
-      unawaited(stream.close());
-    }
-  }
-
   void _stopCallMedia() {
-    _closeAudioStream();
-    _recorder.stop();
+    unawaited(_voiceAnalyzer?.stop());
+    unawaited(_legacyRecorder?.stop());
     _rtc.close();
   }
 
@@ -233,27 +240,70 @@ class _CallSheetState extends State<CallSheet> {
     }
   }
 
+  void _upsertCaption({String? id, required String text, bool partial = false}) {
+    final clean = text.trim();
+    if (clean.isEmpty || !mounted) return;
+    final answeredAt = _family.state.snapshot?.callOrNull(_callId)?.answeredAt;
+    final at = answeredAt != null ? _formatCallDuration(_family.now().difference(answeredAt)) : '00:00';
+    final uttId = (id != null && id.isNotEmpty) ? id : null;
+    setState(() {
+      if (uttId != null) {
+        final existingIdx = _captions.indexWhere((c) => c.id == uttId);
+        if (existingIdx >= 0) {
+          final prev = _captions[existingIdx];
+          _captions[existingIdx] = (id: uttId, at: prev.at, text: clean, partial: partial);
+          return;
+        }
+      }
+      _captions.add((id: uttId, at: at, text: clean, partial: partial));
+    });
+  }
+
+  void _onLocalCaption(LocalSpeechEvent event) {
+    if (!mounted) return;
+    // 상대방 음성('remote')만 실시간 자막 카드로 표시합니다(내 목소리는 대화 문맥·키워드 검사용으로만 활용).
+    if (event.source == 'remote') {
+      _upsertCaption(id: event.utteranceId, text: event.text, partial: event.isPartial);
+    }
+  }
+
+  Future<void> _inspectTriggeredConversation(String callId, ServerInspectionRequest req) async {
+    if (!mounted || widget.localParticipantId == 'counterpart') return;
+    try {
+      final res = await _family.sendCallTranscript(
+        callId,
+        text: req.text,
+        speaker: req.speaker,
+        isPartial: req.isPartial,
+        conversation: req.conversation,
+        matchedKeywords: req.matchedKeywords,
+        utteranceId: req.utteranceId,
+        emitCaption: false,
+      );
+      if (!mounted) return;
+      if (res.isDanger) {
+        final exp = res.explanation.isNotEmpty
+            ? res.explanation
+            : '기관을 사칭하거나 적금 해지·안전계좌 이체를 요구하는 보이스피싱 의심 통화예요. 지금 바로 통화를 끊으세요.';
+        setState(() {
+          _eventWarningExplanation = exp;
+          if (res.reasons.isNotEmpty) _eventWarningReasons = res.reasons;
+        });
+        _announceWarningOnce(exp, callId: callId);
+      }
+    } on ApiException {
+      // 서버 대화 검사 일시 실패로 통화가 끊기지 않게 합니다.
+    }
+  }
+
   void _onFamilyEvent(FamilyEvent e) {
     if (!mounted) return;
-    if (widget.localParticipantId == 'counterpart') return;
-    // 내 기기가 올린 내 목소리는 빼고 상대방 문장만 자막으로 보여 줍니다.
+    // 내 기기가 올린 문장은 빼고 상대방 문장만 자막으로 보여 줍니다.
     if (e.type == 'call_caption' && !e.fromThisDevice && e.message.isNotEmpty && (e.callId == null || e.callId == _callId)) {
-      final answeredAt = _family.state.snapshot?.callOrNull(_callId)?.answeredAt;
-      final at = answeredAt != null ? _formatCallDuration(_family.now().difference(answeredAt)) : '00:00';
-      final uttId = (e.utteranceId != null && e.utteranceId!.isNotEmpty) ? e.utteranceId : null;
-      setState(() {
-        if (uttId != null) {
-          final existingIdx = _captions.indexWhere((c) => c.id == uttId);
-          if (existingIdx >= 0) {
-            final prev = _captions[existingIdx];
-            _captions[existingIdx] = (id: uttId, at: prev.at, text: e.message, partial: e.isPartial);
-            return;
-          }
-        }
-        _captions.add((id: uttId, at: at, text: e.message, partial: e.isPartial));
-      });
+      _upsertCaption(id: e.utteranceId, text: e.message, partial: e.isPartial);
       return;
     }
+    if (widget.localParticipantId == 'counterpart') return;
     if (e.type == 'call_warning' && (e.callId == null || _callId == null || e.callId == _callId)) {
       final exp = (e.explanation?.isNotEmpty ?? false)
           ? e.explanation!
@@ -303,37 +353,44 @@ class _CallSheetState extends State<CallSheet> {
       }
     }
 
-    if (call.isActive && call.analyzed && !_recordingStarted && _recordingError == null) {
+    if (call.isActive &&
+        call.analyzed &&
+        !_recordingStarted &&
+        _recordingError == null) {
       _recordingStarted = true;
-      final streamUri = _family.callAudioStreamUri(call.id);
-      if (streamUri != null) {
-        final stream = (widget.audioStreamFactory ?? CallAudioStreamChannel.new)(streamUri);
-        _audioStream = stream;
-        if (_muted) stream.setMuted(true);
-        stream.connect();
+      final analyzer = _voiceAnalyzer;
+      if (analyzer != null) {
+        analyzer.setMuted(_muted);
+        unawaited(
+          analyzer.start(
+            apiConfig: _family.apiConfig,
+            onCaption: _onLocalCaption,
+            onInspectConversation: (req) => _inspectTriggeredConversation(call.id, req),
+            onStatusChanged: (status) {
+              if (!mounted) return;
+              setState(() => _voiceStatus = status);
+            },
+            onFailure: (msg) {
+              if (!mounted) return;
+              setState(() {
+                _voiceStatus = null;
+                _recordingError = msg;
+              });
+            },
+          ),
+        );
+      } else if (_legacyRecorder != null) {
+        _legacyRecorder!.setMuted(_muted);
+        unawaited(
+          _legacyRecorder!.start(
+            onChunk: (_, _) async {},
+            onFailure: (msg) {
+              if (!mounted) return;
+              setState(() => _recordingError = msg);
+            },
+          ),
+        );
       }
-      _recorder.setMuted(_muted);
-      _recorder.start(
-        onPcmFrame: streamUri != null
-            ? (pcm) {
-                if (!mounted) return;
-                _audioStream?.sendPcm(pcm);
-              }
-            : null,
-        onChunk: (b64, fmt) async {
-          if (!mounted) return;
-          try {
-            await _family.sendCallAudio(call.id, audioBase64: b64, audioFormat: fmt);
-          } on ApiException {
-            // 조각 업로드 실패로 통화가 끊기지 않게 합니다.
-          }
-        },
-        onFailure: (msg) {
-          _closeAudioStream();
-          if (!mounted) return;
-          setState(() => _recordingError = msg);
-        },
-      );
     }
 
     if (call.isDanger && widget.localParticipantId != 'counterpart') {
@@ -383,8 +440,8 @@ class _CallSheetState extends State<CallSheet> {
     final targetId = callId ?? _callId;
     final warned =
         _eventWarningExplanation != null || (_family.state.snapshot?.callOrNull(targetId)?.isDanger ?? false);
-    _closeAudioStream();
-    await _recorder.stop();
+    await _voiceAnalyzer?.stop();
+    await _legacyRecorder?.stop();
     await _rtc.close();
     if (!mounted) return;
     if (targetId == null) {
@@ -418,8 +475,8 @@ class _CallSheetState extends State<CallSheet> {
   void _toggleMute() {
     final next = !_muted;
     setState(() => _muted = next);
-    _recorder.setMuted(next);
-    _audioStream?.setMuted(next);
+    _voiceAnalyzer?.setMuted(next);
+    _legacyRecorder?.setMuted(next);
     unawaited(_rtc.setMicrophoneMuted(next));
   }
 
@@ -532,9 +589,10 @@ class _CallSheetState extends State<CallSheet> {
         }
 
         final showWarning = hasWarning && !_warningDismissed && status != CallStatus.ended;
+        final isProtectedLocal = analyzed && widget.localParticipantId != 'counterpart';
         final top = <Widget>[
           const SizedBox(height: 15),
-          // Figma S2-02: 남보라 띠 "핑거벨이 통화를 확인하고 있어요" (가족 통화는 분석하지 않아 "앱 내 통화").
+          // Figma S2-02: 남보라 띠 "핑거벨이 통화를 확인하고 있어요" (외부 발신 기기는 "외부 통화", 가족 통화는 "앱 내 통화").
           Container(
             height: 72,
             padding: const EdgeInsets.only(left: 10, right: 20),
@@ -542,12 +600,18 @@ class _CallSheetState extends State<CallSheet> {
             child: Row(
               children: [
                 ExcludeSemantics(
-                  child: Icon(analyzed ? Icons.graphic_eq_rounded : Icons.call_rounded, size: 20, color: Colors.white),
+                  child: Icon(
+                    isProtectedLocal ? Icons.graphic_eq_rounded : Icons.call_rounded,
+                    size: 20,
+                    color: Colors.white,
+                  ),
                 ),
                 const SizedBox(width: 4),
                 Flexible(
                   child: Text(
-                    analyzed ? '핑거벨이 통화를 확인하고 있어요' : '앱 내 통화',
+                    isProtectedLocal
+                        ? '핑거벨이 통화를 확인하고 있어요'
+                        : (analyzed ? '외부 통화' : '앱 내 통화'),
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Colors.white),
                   ),
                 ),
@@ -594,6 +658,14 @@ class _CallSheetState extends State<CallSheet> {
               rtcFailedText,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: Color(0xFFFF8A7E)),
+            ),
+          ],
+          if (_voiceStatus != null && _recordingError == null && status != CallStatus.ended) ...[
+            const SizedBox(height: 8),
+            Text(
+              _voiceStatus!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: _callSubText),
             ),
           ],
           if (_recordingError != null && status != CallStatus.ended) ...[
