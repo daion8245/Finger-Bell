@@ -402,6 +402,8 @@ class FamilyEvent {
   final String? requestId;
   final String? smsId;
   final String? callId;
+  final String? utteranceId;
+  final bool isPartial;
   final String? level;
   final String? explanation;
   final List<String> reasons;
@@ -414,6 +416,8 @@ class FamilyEvent {
     this.requestId,
     this.smsId,
     this.callId,
+    this.utteranceId,
+    this.isPartial = false,
     this.level,
     this.explanation,
     this.reasons = const [],
@@ -427,6 +431,8 @@ class FamilyEvent {
     requestId: asStringOrNull(j['request_id']),
     smsId: asStringOrNull(j['sms_id']),
     callId: asStringOrNull(j['call_id']),
+    utteranceId: asStringOrNull(j['utterance_id']),
+    isPartial: asBool(j['partial']),
     level: asStringOrNull(j['level']),
     explanation: asStringOrNull(j['explanation']),
     reasons: asStrings(j['reasons']),

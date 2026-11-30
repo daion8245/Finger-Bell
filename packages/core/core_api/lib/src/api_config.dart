@@ -31,6 +31,21 @@ class ApiConfig {
     return http.replace(scheme: http.scheme == 'https' ? 'wss' : 'ws');
   }
 
+  /// 통화 실시간 PCM16LE 음성 스트리밍 WebSocket 주소.
+  Uri callAudioStreamSocket(
+    String callId, {
+    String? clientId,
+    int sampleRate = 16000,
+    int channels = 1,
+  }) {
+    final http = endpoint('/calls/$callId/audio/stream', {
+      if (clientId != null && clientId.isNotEmpty) 'client_id': clientId,
+      'sample_rate': '$sampleRate',
+      'channels': '$channels',
+    });
+    return http.replace(scheme: http.scheme == 'https' ? 'wss' : 'ws');
+  }
+
   @override
   String toString() => baseUrl.toString();
 }

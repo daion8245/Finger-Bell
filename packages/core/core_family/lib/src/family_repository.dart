@@ -17,6 +17,7 @@ abstract interface class FamilyRepository {
   void connect();
   void reconnect();
   void sendRtcSignal(Map<String, dynamic> signal);
+  Uri? callAudioStreamUri(String callId, {int sampleRate = 16000, int channels = 1});
 
   Future<FreezeResult> freeze(String memberId, SosTrigger trigger, {double? intensity});
   Future<void> requestUnfreeze(String memberId);
@@ -113,6 +114,15 @@ class ApiFamilyRepository implements FamilyRepository {
 
   @override
   void reconnect() => realtime.reconnect();
+
+  @override
+  Uri callAudioStreamUri(String callId, {int sampleRate = 16000, int channels = 1}) =>
+      api.config.callAudioStreamSocket(
+        callId,
+        clientId: api.clientId,
+        sampleRate: sampleRate,
+        channels: channels,
+      );
 
   @override
   void sendRtcSignal(Map<String, dynamic> signal) {

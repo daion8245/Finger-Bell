@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -771,9 +772,23 @@ class OpenRouterLlmGateway:
         self._cache: dict[tuple[Any, ...], Any] = {}
         # shortcut: 시연 규모라 입력별 잠금 대신 게이트웨이 전체 잠금 하나로 판정 호출을 직렬화한다.
         self._lock = threading.Lock()
+        self._http_client_lock = threading.Lock()
+        self._http_client: httpx.Client | None = None
 
     def __repr__(self) -> str:
         return f"OpenRouterLlmGateway(model={self.model!r}, timeout_seconds={self.timeout_seconds})"
+
+    def _get_http_client(self) -> httpx.Client:
+        with self._http_client_lock:
+            if self._http_client is None or self._http_client.is_closed:
+                if self._transport is not None:
+                    self._http_client = httpx.Client(timeout=self.timeout_seconds, transport=self._transport)
+                else:
+                    self._http_client = httpx.Client(
+                        timeout=self.timeout_seconds,
+                        limits=httpx.Limits(max_connections=16, max_keepalive_connections=8, keepalive_expiry=30.0),
+                    )
+            return self._http_client
 
     def reset(self) -> None:
         with self._lock:
@@ -909,18 +924,18 @@ class OpenRouterLlmGateway:
 
     def _post_with_total_timeout(self, headers: dict[str, str], req_body: dict[str, Any]) -> dict[str, Any]:
         deadline = time.monotonic() + self.timeout_seconds
-        with httpx.Client(timeout=self.timeout_seconds, transport=self._transport) as client:
-            with client.stream("POST", OPENROUTER_CHAT_URL, headers=headers, json=req_body) as resp:
+        client = self._get_http_client()
+        with client.stream("POST", OPENROUTER_CHAT_URL, headers=headers, json=req_body) as resp:
+            if time.monotonic() > deadline:
+                raise httpx.TimeoutException("LLM 전체 호출 제한 시간을 초과했습니다.")
+            resp.raise_for_status()
+            chunks: list[bytes] = []
+            for chunk in resp.iter_bytes():
                 if time.monotonic() > deadline:
                     raise httpx.TimeoutException("LLM 전체 호출 제한 시간을 초과했습니다.")
-                resp.raise_for_status()
-                chunks: list[bytes] = []
-                for chunk in resp.iter_bytes():
-                    if time.monotonic() > deadline:
-                        raise httpx.TimeoutException("LLM 전체 호출 제한 시간을 초과했습니다.")
-                    chunks.append(chunk)
-                if time.monotonic() > deadline:
-                    raise httpx.TimeoutException("LLM 전체 호출 제한 시간을 초과했습니다.")
+                chunks.append(chunk)
+            if time.monotonic() > deadline:
+                raise httpx.TimeoutException("LLM 전체 호출 제한 시간을 초과했습니다.")
         return json.loads(b"".join(chunks).decode("utf-8"))
 
     def judge_sms(
@@ -1210,6 +1225,73 @@ class OpenRouterLlmGateway:
             return verdict, rec
 
 
+# Whisper Large V3 Turbo가 무음·배경 잡음 구간에서 종종 만들어 내는 대표 환각(방송/유튜브 엔딩·자막 문구) 목록.
+_WHISPER_HALLUCINATION_EXACT: frozenset[str] = frozenset(
+    {
+        "mbc 뉴스",
+        "mbc 뉴스 이덕영입니다",
+        "kbs 뉴스",
+        "sbs 뉴스",
+        "뉴스 이덕영입니다",
+        "이덕영입니다",
+        "시청해주셔서 감사합니다",
+        "시청해 주셔서 감사합니다",
+        "영상 시청해주셔서 감사합니다",
+        "영상 시청해 주셔서 감사합니다",
+        "구독과 좋아요",
+        "구독 좋아요",
+        "구독과 좋아요 부탁드립니다",
+        "구독과 좋아요 알림 설정",
+        "영상 편집",
+        "자막 제공",
+        "자막제공",
+        "자막 번역",
+        "한글자막",
+        "한글 자막",
+        "다음 영상에서 만나요",
+        "thank you for watching",
+        "thanks for watching",
+        "please subscribe",
+        "subtitles by",
+        "transcribed by",
+        "amara.org",
+    }
+)
+
+_WHISPER_HALLUCINATION_SUBSTRINGS: tuple[str, ...] = (
+    "mbc 뉴스",
+    "시청해주셔서 감사합니다",
+    "시청해 주셔서 감사합니다",
+    "구독과 좋아요",
+    "자막 제공",
+    "자막제공",
+    "한글자막 by",
+    "한글 자막 by",
+    "thanks for watching",
+    "thank you for watching",
+    "subtitles by",
+    "amara.org",
+)
+
+_WHISPER_BRACKET_ONLY_RE = re.compile(r"^(?:[\[(（【][^\]\)）】]{1,24}[\]\)）】]\s*)+$")
+_WHISPER_NON_SPEECH_RE = re.compile(r"^[\s.,?!~…·\-_`'\"♪♫♩♬♥♡★☆ㅋㅎ]+$")
+
+
+def clean_stt_transcript(text: str) -> str:
+    """Whisper 전사문에서 무음·잡음 환각과 의미 없는 기호만 걸러내고 실제 발화는 그대로 유지합니다."""
+    clean = " ".join((text or "").split()).strip()
+    if not clean:
+        return ""
+    if _WHISPER_NON_SPEECH_RE.match(clean) or _WHISPER_BRACKET_ONLY_RE.match(clean):
+        return ""
+    normalized = clean.lower().strip(" .,?!~…·\"'`()[]")
+    if not normalized or normalized in _WHISPER_HALLUCINATION_EXACT:
+        return ""
+    if len(normalized) <= 44 and any(marker in normalized for marker in _WHISPER_HALLUCINATION_SUBSTRINGS):
+        return ""
+    return clean
+
+
 def _normalize_audio_input(audio_base64: str, audio_format: str) -> tuple[str, str]:
     clean_b64 = (audio_base64 or "").strip()
     if clean_b64.startswith("data:") and "," in clean_b64:
@@ -1249,7 +1331,9 @@ class MockSttGateway:
 class OpenRouterSttGateway:
     """OpenRouter 음성인식(`POST /api/v1/audio/transcriptions`) 게이트웨이 (기획서 6절).
 
+    - 기본 모델: `openai/whisper-large-v3-turbo`
     - `input_audio: {"data": "<base64, data URI 아님>", "format": "wav"}`, `language: "ko"`, `temperature: 0`
+    - HTTP Keep-Alive 연결 풀을 재사용해 실시간 음성 스트리밍 지연을 최소화함
     - 실패·시간 초과·형식 오류 시 예외를 밖으로 던지지 않고 빈 전사문(`""`)을 돌려줌
     - 비밀키, 오디오 원본, 전사문 원문은 연동 기록이나 로그에 절대 남기지 않음
     """
@@ -1265,21 +1349,45 @@ class OpenRouterSttGateway:
         self.model = model
         self.timeout_seconds = timeout_seconds
         self._transport = transport
+        self._http_client_lock = threading.Lock()
+        self._http_client: httpx.Client | None = None
 
     def __repr__(self) -> str:
         return f"OpenRouterSttGateway(model={self.model!r}, timeout_seconds={self.timeout_seconds})"
 
+    def _get_http_client(self) -> httpx.Client:
+        with self._http_client_lock:
+            if self._http_client is None or self._http_client.is_closed:
+                if self._transport is not None:
+                    self._http_client = httpx.Client(timeout=self.timeout_seconds, transport=self._transport)
+                else:
+                    self._http_client = httpx.Client(
+                        timeout=self.timeout_seconds,
+                        limits=httpx.Limits(max_connections=16, max_keepalive_connections=8, keepalive_expiry=30.0),
+                    )
+            return self._http_client
+
     def reset(self) -> None:
         pass
 
-    def build_request_body(self, audio_base64: str, audio_format: str = "wav") -> dict[str, Any]:
+    def build_request_body(
+        self,
+        audio_base64: str,
+        audio_format: str = "wav",
+        *,
+        prompt: str | None = None,
+    ) -> dict[str, Any]:
         clean_b64, fmt = _normalize_audio_input(audio_base64, audio_format)
-        return {
+        body: dict[str, Any] = {
             "model": self.model,
             "input_audio": {"data": clean_b64, "format": fmt},
             "language": "ko",
             "temperature": 0,
         }
+        clean_prompt = (prompt or "").strip()
+        if clean_prompt:
+            body["prompt"] = clean_prompt
+        return body
 
     def parse_response_body(self, response_json: dict[str, Any]) -> str:
         if not isinstance(response_json, dict):
@@ -1287,22 +1395,22 @@ class OpenRouterSttGateway:
         text = response_json.get("text")
         if not isinstance(text, str):
             raise ValueError("응답에 문자열 text 필드가 없습니다.")
-        return text.strip()
+        return clean_stt_transcript(text)
 
     def _post_with_total_timeout(self, headers: dict[str, str], req_body: dict[str, Any]) -> dict[str, Any]:
         deadline = time.monotonic() + self.timeout_seconds
-        with httpx.Client(timeout=self.timeout_seconds, transport=self._transport) as client:
-            with client.stream("POST", OPENROUTER_STT_URL, headers=headers, json=req_body) as resp:
+        client = self._get_http_client()
+        with client.stream("POST", OPENROUTER_STT_URL, headers=headers, json=req_body) as resp:
+            if time.monotonic() > deadline:
+                raise httpx.TimeoutException("음성인식 전체 호출 제한 시간을 초과했습니다.")
+            resp.raise_for_status()
+            chunks: list[bytes] = []
+            for chunk in resp.iter_bytes():
                 if time.monotonic() > deadline:
                     raise httpx.TimeoutException("음성인식 전체 호출 제한 시간을 초과했습니다.")
-                resp.raise_for_status()
-                chunks: list[bytes] = []
-                for chunk in resp.iter_bytes():
-                    if time.monotonic() > deadline:
-                        raise httpx.TimeoutException("음성인식 전체 호출 제한 시간을 초과했습니다.")
-                    chunks.append(chunk)
-                if time.monotonic() > deadline:
-                    raise httpx.TimeoutException("음성인식 전체 호출 제한 시간을 초과했습니다.")
+                chunks.append(chunk)
+            if time.monotonic() > deadline:
+                raise httpx.TimeoutException("음성인식 전체 호출 제한 시간을 초과했습니다.")
         return json.loads(b"".join(chunks).decode("utf-8"))
 
     def transcribe(self, audio_base64: str, audio_format: str = "wav") -> tuple[str, IntegrationRecord]:

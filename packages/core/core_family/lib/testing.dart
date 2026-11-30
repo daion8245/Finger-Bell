@@ -466,6 +466,12 @@ class FakeFamilyRepository implements FamilyRepository {
     }
   }
 
+  Uri? testCallAudioStreamUri;
+
+  @override
+  Uri? callAudioStreamUri(String callId, {int sampleRate = 16000, int channels = 1}) =>
+      testCallAudioStreamUri;
+
   @override
   Future<FamilySnapshot> fetchState() => _call('fetchState', FamilySnapshot.fromJson(snapshotJson));
 

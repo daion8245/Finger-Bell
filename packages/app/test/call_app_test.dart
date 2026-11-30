@@ -164,7 +164,7 @@ void main() {
     await _settle(tester);
     expect(repo.calls, contains('startCall:guardian:senior:앱 안 통화'));
     expect(find.text('발신 중…'), findsOneWidget);
-    expect(find.text('통화 종료'), findsOneWidget);
+    expect(find.text('종료'), findsOneWidget);
   });
 
   testWidgets('CallApp keypad dials known number to outgoing screen and stays home on unknown number', (tester) async {
@@ -204,9 +204,9 @@ void main() {
     expect(find.byType(CallSheet), findsOneWidget);
     expect(find.text('보호자 김사랑'), findsOneWidget);
     expect(find.text('발신 중…'), findsOneWidget);
-    expect(find.text('통화 종료'), findsOneWidget);
+    expect(find.text('종료'), findsOneWidget);
 
-    await tester.tap(find.text('통화 종료'));
+    await tester.tap(find.text('종료'));
     await _settle(tester);
     expect(find.text('통화 종료'), findsOneWidget);
 
@@ -344,7 +344,7 @@ void main() {
     expect(repo.calls.where((c) => c.startsWith('startCall:')), isEmpty);
   });
 
-  testWidgets('CallApp dials counterpart from link, shows scam warning, and switches to guardian call full-screen', (tester) async {
+  testWidgets('CallApp dials counterpart from link, shows scam warning, and ends to the call-ended screen', (tester) async {
     final (repo, family, _) = await _pumpCallApp(
       tester,
       initialLink: Uri.parse('fingerbell://call/dial?peer=counterpart&phone=02-0000-1332'),
@@ -370,22 +370,14 @@ void main() {
       ),
     );
     await _settle(tester);
-    expect(find.text('보이스피싱 위험 경고'), findsOneWidget);
+    expect(find.text('사기 전화일 수\n있어요!'), findsOneWidget);
     expect(find.text('통화 끊기'), findsOneWidget);
 
-    // 경고 배너의 사기 신고·도움 -> 보호자에게 전화 시 전체 화면 보호자 통화로 전환
-    await tester.ensureVisible(find.byKey(const ValueKey('fraud-help-button')));
+    // Figma S2-03 → S2-04: [통화 끊기] 후 "통화를 끝냈어요" 화면
+    await tester.tap(find.text('통화 끊기'));
     await _settle(tester);
-    await tester.tap(find.byKey(const ValueKey('fraud-help-button')));
-    await _settle(tester);
-    await tester.tap(find.textContaining('보호자에게 전화').last);
-    await _settle(tester);
-
     expect(repo.calls, contains('endCall:$scamCallId'));
-    expect(repo.calls, contains('startCall:senior:guardian:010-••••-1024'));
-    expect(find.byType(CallSheet), findsOneWidget);
-    expect(find.text('보호자 김사랑'), findsOneWidget);
-    expect(find.text('가족 안심 통화 · 통화 내용을 분석하지 않아요'), findsNothing);
+    expect(find.text('통화를 끝냈어요'), findsOneWidget);
   });
 
   testWidgets('CallApp handles incoming call only while foreground and opens counterpart screen via link without self-hijack', (tester) async {
@@ -416,7 +408,7 @@ void main() {
     expect(repo.calls, contains('answerCall:${incoming.id}'));
     expect(find.text('00:00'), findsOneWidget);
 
-    await tester.tap(find.text('통화 종료'));
+    await tester.tap(find.text('종료'));
     await _settle(tester);
     expect(find.text('통화 종료'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
@@ -498,8 +490,8 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('스피커'), findsOneWidget);
     expect(find.text('음소거'), findsOneWidget);
-    expect(find.text('통화 종료'), findsOneWidget);
-    expect(tester.getSize(find.text('통화 종료')).height, greaterThan(0));
+    expect(find.text('종료'), findsOneWidget);
+    expect(tester.getSize(find.text('종료')).height, greaterThan(0));
     expect(find.byType(CallSheet), findsOneWidget);
   });
 
@@ -519,7 +511,7 @@ void main() {
     expect(find.byType(CounterpartSheet), findsNothing);
     expect(find.text('어머니 김순자'), findsOneWidget);
 
-    await tester.tap(find.text('통화 종료'));
+    await tester.tap(find.text('종료'));
     await _settle(tester);
     await tester.pump(const Duration(seconds: 1));
     await _settle(tester);
@@ -539,7 +531,7 @@ void main() {
     expect(family.state.data.activeCall?.calleeId, 'senior');
     expect(family.state.data.activeCall?.peerPhone, '02-0000-1332');
 
-    await tester.tap(find.text('통화 종료'));
+    await tester.tap(find.text('종료'));
     await _settle(tester);
     await tester.pump(const Duration(seconds: 1));
     await _settle(tester);

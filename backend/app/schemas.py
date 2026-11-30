@@ -200,7 +200,7 @@ class CallActionBody(BaseModel):
 
 
 class CallAudioBody(BaseModel):
-    """통화 음성 4초 조각 업로드 요청. 음성인식 후 분석하며 원문은 저장하지 않습니다."""
+    """통화 음성 조각 업로드 요청(REST 대체 경로). 음성인식 후 분석하며 원문은 저장하지 않습니다."""
 
     call_id: str | None = None
     audio_base64: str = ""

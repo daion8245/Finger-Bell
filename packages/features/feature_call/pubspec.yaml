@@ -1,6 +1,6 @@
 name: feature_call
 resolution: workspace
-description: "휴대폰 통화 화면 재현: WebRTC 기기 간 음성 통화, 4초 조각 녹음, 통화 중 보이스피싱 실시간 경고, 시연 상대 화면. 가족 인터넷 전화·문자: sip_ua(SIP over WebSocket) + Asterisk."
+description: "휴대폰 통화 화면 재현: WebRTC 기기 간 음성 통화, 실시간 PCM16LE 음성 스트리밍 분석, 통화 중 보이스피싱 실시간 경고, 시연 상대 화면. 가족 인터넷 전화·문자: sip_ua(SIP over WebSocket) + Asterisk."
 publish_to: none
 version: 0.0.1
 

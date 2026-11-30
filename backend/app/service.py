@@ -84,6 +84,7 @@ DONE_ALERT = {"blocked", "rejected", "frozen", "cancelled", "expired"}
 # 진행 중인 통화의 다중 발화 문맥을 메모리에서만 일시 보관합니다 (DB·로그 절대 저장 금지, 종료 시 즉시 삭제).
 _CALL_BUFFER_LOCK = threading.Lock()
 _CALL_TRANSCRIPT_BUFFERS: dict[str, list[str]] = {}
+_CALL_WARNED_UTTERANCES: dict[str, set[str]] = {}
 _MAX_CALL_BUFFER_TURNS = 4
 _MAX_CALL_BUFFER_CHARS = 650
 
@@ -91,7 +92,8 @@ _MAX_CALL_BUFFER_CHARS = 650
 def _push_call_utterance(call_id: str, text: str) -> str:
     with _CALL_BUFFER_LOCK:
         buf = _CALL_TRANSCRIPT_BUFFERS.setdefault(call_id, [])
-        buf.append(text)
+        if not buf or buf[-1] != text:
+            buf.append(text)
         if len(buf) > _MAX_CALL_BUFFER_TURNS:
             del buf[:-_MAX_CALL_BUFFER_TURNS]
         joined = " ".join(buf).strip()
@@ -100,16 +102,40 @@ def _push_call_utterance(call_id: str, text: str) -> str:
         return joined
 
 
+def _peek_call_rolling(call_id: str, pending_text: str) -> str:
+    with _CALL_BUFFER_LOCK:
+        buf = list(_CALL_TRANSCRIPT_BUFFERS.get(call_id, ()))
+    if pending_text and (not buf or buf[-1] != pending_text):
+        buf.append(pending_text)
+    if len(buf) > _MAX_CALL_BUFFER_TURNS:
+        buf = buf[-_MAX_CALL_BUFFER_TURNS:]
+    joined = " ".join(buf).strip()
+    if len(joined) > _MAX_CALL_BUFFER_CHARS:
+        joined = joined[-_MAX_CALL_BUFFER_CHARS:]
+    return joined
+
+
+def _mark_utterance_warned(call_id: str, utterance_id: str) -> bool:
+    with _CALL_BUFFER_LOCK:
+        warned = _CALL_WARNED_UTTERANCES.setdefault(call_id, set())
+        if utterance_id in warned:
+            return False
+        warned.add(utterance_id)
+        return True
+
+
 def clear_call_buffer(call_id: str | None) -> None:
     if not call_id:
         return
     with _CALL_BUFFER_LOCK:
         _CALL_TRANSCRIPT_BUFFERS.pop(call_id, None)
+        _CALL_WARNED_UTTERANCES.pop(call_id, None)
 
 
 def clear_all_call_buffers() -> None:
     with _CALL_BUFFER_LOCK:
         _CALL_TRANSCRIPT_BUFFERS.clear()
+        _CALL_WARNED_UTTERANCES.clear()
 
 
 class DomainError(Exception):
@@ -932,13 +958,13 @@ class FamilyService:
             "caution_until": iso(m.caution_until) if (m is not None and caution) else None,
         }
 
-    def _analyze_call_text(self, call: CallSession, clean_text: str) -> dict[str, Any]:
-        # 다중 발화 문맥(메모리 전용, 종료 시 즉시 삭제)으로 실시간 점진적 보이스피싱 화법을 포착합니다.
-        rolling_text = _push_call_utterance(call.id, clean_text)
-        first_pass = assess_call_rules(rolling_text)
-        verdict, llm_rec = self.gw.llm.judge_call(rolling_text, first_pass)
-        self._integrate(llm_rec)
-
+    def _apply_call_verdict(
+        self,
+        call: CallSession,
+        verdict: CallVerdict,
+        *,
+        utterance_id: str | None = None,
+    ) -> bool:
         m = self.member(call.member_id) if call.member_id else None
         peer_label = call.peer_name or call.peer_phone or "시연 상대"
 
@@ -948,48 +974,176 @@ class FamilyService:
             call.warning_explanation = verdict.explanation
             self.s.flush()
 
-            if m is not None and m.supervised:
-                reason_summary = ", ".join(verdict.reasons[:2]) if verdict.reasons else verdict.explanation
-                summary = f"위험 통화 감지 ({peer_label}) · {reason_summary}"[:200]
-                self.start_caution_mode(
-                    m.id,
-                    kind="call",
-                    summary=summary,
-                    detail={
-                        "call_id": call.id,
-                        "peer_phone": call.peer_phone,
-                        "peer_name": call.peer_name,
-                        "level": verdict.level,
-                        "reasons": list(verdict.reasons),
-                        "explanation": verdict.explanation,
-                    },
-                )
-                self._alert(m, f"보이스피싱 의심 통화 경고 ({peer_label})", "danger", "🚨")
-                g = self.guardian()
-                self._integrate(
-                    self.gw.push.send(
-                        g.name,
-                        f"긴급 통화 경고 · {self._who(m)}",
-                        verdict.explanation,
-                        {"type": "call_warning", "member_id": m.id, "call_id": call.id, "level": verdict.level},
+            should_notify = True if utterance_id is None else _mark_utterance_warned(call.id, utterance_id)
+            if should_notify:
+                if m is not None and m.supervised:
+                    reason_summary = ", ".join(verdict.reasons[:2]) if verdict.reasons else verdict.explanation
+                    summary = f"위험 통화 감지 ({peer_label}) · {reason_summary}"[:200]
+                    self.start_caution_mode(
+                        m.id,
+                        kind="call",
+                        summary=summary,
+                        detail={
+                            "call_id": call.id,
+                            "peer_phone": call.peer_phone,
+                            "peer_name": call.peer_name,
+                            "level": verdict.level,
+                            "reasons": list(verdict.reasons),
+                            "explanation": verdict.explanation,
+                        },
                     )
-                )
+                    self._alert(m, f"보이스피싱 의심 통화 경고 ({peer_label})", "danger", "🚨")
+                    g = self.guardian()
+                    self._integrate(
+                        self.gw.push.send(
+                            g.name,
+                            f"긴급 통화 경고 · {self._who(m)}",
+                            verdict.explanation,
+                            {"type": "call_warning", "member_id": m.id, "call_id": call.id, "level": verdict.level},
+                        )
+                    )
 
-            self._emit(
-                "call_warning",
-                verdict.explanation,
-                member_id=m.id if m is not None else None,
-                call_id=call.id,
-                level=verdict.level,
-                reasons=list(verdict.reasons),
-                explanation=verdict.explanation,
-            )
-        elif verdict.level == "caution" and call.warning_level == "low":
+                self._emit(
+                    "call_warning",
+                    verdict.explanation,
+                    member_id=m.id if m is not None else None,
+                    call_id=call.id,
+                    level=verdict.level,
+                    reasons=list(verdict.reasons),
+                    explanation=verdict.explanation,
+                )
+            return should_notify
+
+        if verdict.level == "caution" and call.warning_level == "low":
             call.warning_level = "caution"
             call.warning_reasons = list(verdict.reasons)
             call.warning_explanation = verdict.explanation
             self.s.flush()
+        return False
 
+    def _fast_call_verdict(self, rolling_text: str) -> CallVerdict:
+        """네트워크 호출 없이 규칙 1차 + 로컬 하이브리드 RAG로 수 밀리초 안에 즉시 위험도를 판정합니다."""
+        first_pass = assess_call_rules(rolling_text)
+        if first_pass.level == "danger" or self.gw.rag is None:
+            return first_pass
+        rag = self.gw.rag.retrieve_and_assess(rolling_text, channel="call", top_k=self.settings.rag_top_k)
+        if not rag.index_ready:
+            return first_pass
+        return _attach_rag_metadata(
+            replace(first_pass, rule_level=first_pass.level, source="rule", cached=False),
+            rag,
+            channel="call",
+            upgrade_level=True,
+            elevated_source="rag",
+        )
+
+    def prepare_call_audio_stream(self, call_id: str | None = None) -> dict[str, Any]:
+        """실시간 오디오 스트림 WebSocket 연결 시 통화 세션과 분석 대상을 검증합니다."""
+        call = self._get_call(call_id, create_if_missing=False)
+        if call.status == "ended":
+            raise DomainError("call-ended", "이미 종료된 통화예요.", 409)
+        if not call.analyzed:
+            return {"status": "ignored", "analyzed": False, "call_id": call.id}
+        if call.status == "ringing":
+            call.status = "active"
+            call.answered_at = call.answered_at or clock.now()
+            self.s.flush()
+        return {"status": "ready", "analyzed": True, "call_id": call.id}
+
+    def record_stt_integration(self, stt_rec: IntegrationRecord) -> None:
+        self._integrate(stt_rec)
+
+    def process_call_stream_caption(
+        self,
+        call_id: str,
+        *,
+        text: str,
+        utterance_id: str,
+        is_final: bool,
+        stt_rec: IntegrationRecord | None = None,
+    ) -> dict[str, Any]:
+        """실시간 스트리밍 1단계: 자막 즉시 송출 + 규칙/RAG 초고속 위험 판정(LLM 대기 없음)."""
+        call = self._get_call(call_id, create_if_missing=False)
+        if call.status == "ended":
+            return {"status": "ended", "analyzed": False, "call_id": call.id, "level": "low", "needs_llm": False}
+        if not call.analyzed:
+            return {"status": "ignored", "analyzed": False, "call_id": call.id, "level": "low", "needs_llm": False}
+        if stt_rec is not None:
+            self._integrate(stt_rec)
+
+        clean_text = (text or "").strip()
+        if not clean_text:
+            return {"status": "empty", "analyzed": True, "call_id": call.id, "level": "low", "needs_llm": False}
+
+        # 실시간 자막을 LLM 대기 없이 즉시 브로드캐스트합니다(원문은 저장하지 않음).
+        self._emit(
+            "call_caption",
+            clean_text,
+            call_id=call.id,
+            utterance_id=utterance_id,
+            partial=not is_final,
+        )
+
+        rolling_text = (
+            _push_call_utterance(call.id, clean_text) if is_final else _peek_call_rolling(call.id, clean_text)
+        )
+        fast_verdict = self._fast_call_verdict(rolling_text)
+        self._apply_call_verdict(call, fast_verdict, utterance_id=utterance_id)
+
+        return {
+            "status": "analyzed",
+            "analyzed": True,
+            "call_id": call.id,
+            "utterance_id": utterance_id,
+            "partial": not is_final,
+            "level": fast_verdict.level,
+            "explanation": fast_verdict.explanation,
+            "reasons": list(fast_verdict.reasons),
+            "rolling_text": rolling_text,
+            "needs_llm": is_final,
+        }
+
+    def refine_call_stream_with_llm(
+        self,
+        call_id: str,
+        *,
+        rolling_text: str,
+        utterance_id: str,
+    ) -> dict[str, Any]:
+        """실시간 스트리밍 2단계: 확정 발화에 대해 LLM+RAG 정밀 판정을 비동기로 보강합니다."""
+        call = self._get_call(call_id, create_if_missing=False)
+        if call.status == "ended" or not call.analyzed:
+            return {"status": "skipped", "call_id": call.id, "level": "low"}
+        clean_rolling = (rolling_text or "").strip()
+        if not clean_rolling:
+            return {"status": "empty", "call_id": call.id, "level": "low"}
+
+        first_pass = assess_call_rules(clean_rolling)
+        verdict, llm_rec = self.gw.llm.judge_call(clean_rolling, first_pass)
+        self._integrate(llm_rec)
+        self._apply_call_verdict(call, verdict, utterance_id=utterance_id)
+        return {
+            "status": "refined",
+            "call_id": call.id,
+            "utterance_id": utterance_id,
+            "level": verdict.level,
+            "explanation": verdict.explanation,
+            "reasons": list(verdict.reasons),
+        }
+
+    def _analyze_call_text(self, call: CallSession, clean_text: str) -> dict[str, Any]:
+        # 다중 발화 문맥(메모리 전용, 종료 시 즉시 삭제)으로 실시간 점진적 보이스피싱 화법을 포착합니다.
+        rolling_text = _push_call_utterance(call.id, clean_text)
+        first_pass = assess_call_rules(rolling_text)
+        verdict, llm_rec = self.gw.llm.judge_call(rolling_text, first_pass)
+        self._integrate(llm_rec)
+
+        self._apply_call_verdict(call, verdict)
+
+        # 통화 화면 "실시간 자막"용으로 인식된 문장을 실시간 채널로만 흘려보내고 저장하지 않습니다 (경고 이벤트 뒤에 보냄).
+        self._emit("call_caption", clean_text, call_id=call.id)
+
+        m = self.member(call.member_id) if call.member_id else None
         caution = self.is_caution_mode(m) if m is not None else False
         return {
             "status": "analyzed",

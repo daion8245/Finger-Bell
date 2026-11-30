@@ -212,7 +212,8 @@ def test_guardian_receives_realtime_and_mock_push_for_sms_call_hold_and_reconfir
             f"/api/v1/calls/{call_id}/transcript",
             json={"text": "금융감독원입니다. 지금 당장 적금을 만기 전 해지하고 안전계좌로 이체하세요."},
         )
-        call_ws = [ws.receive_json(), ws.receive_json()]
+        call_ws = [ws.receive_json(), ws.receive_json(), ws.receive_json()]
+        assert [e["type"] for e in call_ws][-1] == "call_caption"
         assert {"caution_mode", "call_warning"} <= {e["type"] for e in call_ws}
 
         # 3. 보류

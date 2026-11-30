@@ -12,6 +12,14 @@ void main() {
     expect(config.endpoint('/state').toString(), 'http://127.0.0.1:8765/api/v1/state');
     expect(config.websocket.toString(), 'ws://127.0.0.1:8765/api/v1/ws');
     expect(ApiConfig(Uri.parse('https://demo.example.com')).websocket.scheme, 'wss');
+    expect(
+      config.callAudioStreamSocket('call-1', clientId: 'dev-9').toString(),
+      'ws://127.0.0.1:8765/api/v1/calls/call-1/audio/stream?client_id=dev-9&sample_rate=16000&channels=1',
+    );
+    expect(
+      ApiConfig(Uri.parse('https://demo.example.com')).callAudioStreamSocket('call-1').scheme,
+      'wss',
+    );
   });
 
   test('decodes Korean JSON and sends the client id', () async {

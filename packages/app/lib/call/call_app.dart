@@ -271,19 +271,6 @@ class _CallAppState extends State<CallApp> {
             rtcSession: _createRtcSession(),
             chunkRecorder: _createChunkRecorder(),
             endedAutoCloseDelay: widget.callEndedAutoCloseDelay,
-            onSwitchCall: ({
-              required String callerId,
-              required String calleeId,
-              String? peerName,
-              String? peerPhone,
-            }) => _openCallRoute(
-              scope,
-              localParticipantId: callerId,
-              callerId: callerId,
-              calleeId: calleeId,
-              peerName: peerName,
-              peerPhone: peerPhone,
-            ),
           ),
         ),
       );
@@ -1217,12 +1204,6 @@ class _CallScreenPage extends StatelessWidget {
   final RtcPeerSession rtcSession;
   final CallChunkRecorder chunkRecorder;
   final Duration endedAutoCloseDelay;
-  final Future<void> Function({
-    required String callerId,
-    required String calleeId,
-    String? peerName,
-    String? peerPhone,
-  }) onSwitchCall;
 
   const _CallScreenPage({
     required this.localParticipantId,
@@ -1231,7 +1212,6 @@ class _CallScreenPage extends StatelessWidget {
     required this.rtcSession,
     required this.chunkRecorder,
     required this.endedAutoCloseDelay,
-    required this.onSwitchCall,
     this.peerPhone,
     this.peerName,
     this.initialCallId,
@@ -1258,7 +1238,6 @@ class _CallScreenPage extends StatelessWidget {
             rtcSession: rtcSession,
             chunkRecorder: chunkRecorder,
             endedAutoCloseDelay: endedAutoCloseDelay,
-            onSwitchCall: onSwitchCall,
           ),
         ),
       ),

@@ -64,4 +64,32 @@ void main() {
     expect(cubit.state.failure!.code, 'network');
     await cubit.close();
   });
+
+  test('dispatches live call_caption immediately without refetching state and parses partial/utterance_id', () async {
+    final repo = FakeFamilyRepository();
+    final cubit = FamilyCubit(repo, pollInterval: null);
+    await cubit.start();
+    final beforeCalls = repo.calls.length;
+
+    final parsed = FamilyEvent.fromJson({
+      'type': 'call_caption',
+      'message': '여기는 금융감독원',
+      'call_id': 'call-1',
+      'utterance_id': 'utt-1',
+      'partial': true,
+      'origin': 'other-device',
+    }, clientId: 'my-device');
+    expect(parsed.utteranceId, 'utt-1');
+    expect(parsed.isPartial, isTrue);
+    expect(parsed.fromThisDevice, isFalse);
+
+    final next = cubit.events.first;
+    repo.emitEvent(parsed);
+    final ev = await next;
+    expect(ev.type, 'call_caption');
+    expect(ev.utteranceId, 'utt-1');
+    expect(ev.isPartial, isTrue);
+    expect(repo.calls.length, beforeCalls);
+    await cubit.close();
+  });
 }

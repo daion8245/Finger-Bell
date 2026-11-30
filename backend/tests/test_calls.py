@@ -209,6 +209,17 @@ def test_normal_call_sentence_triggers_no_warning_and_keeps_caution_mode_off(cli
     assert snap["incidents"] == []
     assert not any("통화 경고" in a["title"] for a in snap["alerts"])
 
+    # 통화 화면 실시간 자막: 인식된 문장은 저장 없이 call_caption 이벤트로만 흘려보냅니다
+    with client.websocket_connect("/api/v1/ws") as ws:
+        assert ws.receive_json()["type"] == "hello"
+        line = CALL_SCRIPTS["normal"].lines[0]
+        client.post(f"/api/v1/calls/{call_id}/transcript", json={"text": line}, headers={"X-FingerBell-Client": "dev-a"})
+        ev = ws.receive_json()
+    assert ev["type"] == "call_caption"
+    assert ev["message"] == line
+    assert ev["call_id"] == call_id
+    assert ev["origin"] == "dev-a"
+
 
 def test_guardian_and_family_call_is_never_analyzed_even_with_scam_words(client):
     # 클라이언트가 analyzed=True를 보내도 서버가 보호자 통화임을 판단해 분석하지 않습니다

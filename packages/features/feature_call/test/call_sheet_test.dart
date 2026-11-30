@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:core_family/core_family.dart';
 import 'package:core_family/testing.dart';
@@ -15,6 +16,7 @@ class _FakeAudioRecorder implements AudioRecorder {
   String? _currentPath;
   int startCount = 0;
   bool disposed = false;
+  StreamController<Uint8List>? streamCtrl;
 
   @override
   Future<bool> hasPermission({bool request = true}) async => true;
@@ -27,9 +29,18 @@ class _FakeAudioRecorder implements AudioRecorder {
   }
 
   @override
+  Future<Stream<Uint8List>> startStream(RecordConfig config) async {
+    if (streamCtrl == null) {
+      throw UnsupportedError('stream not configured in this test');
+    }
+    return streamCtrl!.stream;
+  }
+
+  @override
   Future<String?> stop() async {
     final p = _currentPath;
     _currentPath = null;
+    await streamCtrl?.close();
     return p;
   }
 
@@ -103,7 +114,7 @@ void main() {
     expect(repo.calls, contains('startCall:senior:counterpart:02-0000-1332'));
     expect(find.text('발신 중…'), findsOneWidget);
     expect(find.text('금융감독원 민원실(사칭)'), findsOneWidget);
-    expect(find.text('02-0000-1332'), findsOneWidget);
+    expect(find.text('02-0000-1332'), findsNothing);
     expect(find.text('AI 실시간 보이스피싱 감지 작동 중'), findsNothing);
     expect(rtc.startedAsCaller, isTrue);
     expect(recorder.started, isFalse);
@@ -201,7 +212,7 @@ void main() {
     );
     await settle(tester);
 
-    expect(find.text('보이스피싱 위험 경고'), findsOneWidget);
+    expect(find.text('사기 전화일 수\n있어요!'), findsOneWidget);
     expect(find.text(explanation), findsOneWidget);
     expect(find.text('통화 끊기'), findsWidgets);
     expect(feedbacks, isNotEmpty);
@@ -275,7 +286,7 @@ void main() {
 
     final callId = family.state.data.activeCall!.id;
     // 발신 직후에는 offer를 바로 보내지 않고 '음성 연결 중' 상태를 표시합니다.
-    expect(find.text(rtcConnectingText), findsOneWidget);
+    expect(find.text(rtcConnectingText), findsNothing);
     expect(repo.sentSignals.where((s) => s['signal_type'] == 'offer'), isEmpty);
 
     // 원격 설명(setRemoteDescription) 설정 전에 도착한 ICE 후보는 대기열에 모입니다.
@@ -304,7 +315,7 @@ void main() {
     expect(signalTypes, containsAllInOrder(['ready', 'offer', 'answer']));
     expect(callerRtc.pendingIceCandidates, isEmpty);
     expect(callerRtc.appliedIceCandidates, hasLength(1));
-    expect(find.text(rtcConnectedText), findsOneWidget);
+    expect(find.text(rtcConnectedText), findsNothing);
   });
 
   testWidgets('rtc connection failure shows failure status while keeping call UI functional', (tester) async {
@@ -329,7 +340,7 @@ void main() {
 
     expect(find.text('00:00'), findsOneWidget);
     expect(find.text(rtcFailedText), findsOneWidget);
-    await tester.tap(find.text('통화 종료'));
+    await tester.tap(find.text('종료'));
     await settle(tester);
     expect(repo.calls, contains('endCall:$callId'));
     expect(find.text('통화 종료'), findsOneWidget);
@@ -352,7 +363,7 @@ void main() {
     final firstCallId = family.state.data.activeCall!.id;
 
     // 1. 종료 버튼을 누르면 서버 통화 세션을 종료하고 "통화 종료"를 표시합니다.
-    await tester.tap(find.text('통화 종료'));
+    await tester.tap(find.text('종료'));
     await settle(tester);
     expect(repo.calls, contains('endCall:$firstCallId'));
     expect(find.text('통화 종료'), findsOneWidget);
@@ -469,89 +480,8 @@ void main() {
     expect(fakeRecorder.disposed, isTrue);
   });
 
-  testWidgets('switching from scam warning to guardian call closes previous CallSheet completely', (tester) async {
-    tester.view.physicalSize = const Size(420, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-
-    final repo = FakeFamilyRepository(demoSnapshotJson());
-    final family = FamilyCubit(repo, pollInterval: null);
-    await family.start();
-    final shell = ShellCubit();
-    addTearDown(family.close);
-    addTearDown(shell.close);
-
-    await tester.pumpWidget(
-      MultiBlocProvider(
-        providers: [
-          BlocProvider.value(value: family),
-          BlocProvider.value(value: shell),
-        ],
-        child: MaterialApp(
-          theme: FbTheme.build(),
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => FbButton(
-                '통화 시작',
-                onPressed: () => openCallSheet(
-                  context,
-                  localParticipantId: 'senior',
-                  callerId: 'senior',
-                  calleeId: 'counterpart',
-                  peerPhone: '02-0000-1332',
-                  peerName: '금융감독원 민원실(사칭)',
-                  rtcSession: NoopRtcPeerSession(),
-                  chunkRecorder: NoopChunkRecorder(),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await settle(tester);
-
-    await tester.tap(find.text('통화 시작'));
-    await settle(tester);
-    final scamCallId = family.state.data.activeCall!.id;
-    await family.answerCall(scamCallId);
-    await settle(tester);
-
-    repo.emitEvent(
-      FamilyEvent(
-        type: 'call_warning',
-        message: '사기 의심 통화예요.',
-        memberId: 'senior',
-        callId: scamCallId,
-        level: 'danger',
-        explanation: '사기 의심 통화예요.',
-      ),
-    );
-    await settle(tester);
-    expect(find.text('보이스피싱 위험 경고'), findsOneWidget);
-
-    await tester.ensureVisible(find.byKey(const ValueKey('fraud-help-button')));
-    await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('fraud-help-button')));
-    await settle(tester);
-
-    await tester.ensureVisible(find.textContaining('보호자에게 전화'));
-    await settle(tester);
-    await tester.tap(find.textContaining('보호자에게 전화'));
-    await settle(tester);
-
-    expect(repo.calls, contains('endCall:$scamCallId'));
-    expect(repo.calls, contains('startCall:senior:guardian:010-••••-1024'));
-    // 기존 사기 통화 시트가 아래에 남지 않고 보호자 통화 시트 하나만 남아 있어야 합니다.
-    expect(find.byType(CallSheet), findsOneWidget);
-    expect(find.text('보이스피싱 위험 경고'), findsNothing);
-    expect(find.text('보호자 김사랑'), findsOneWidget);
-    expect(find.text('가족 안심 통화 · 통화 내용을 분석하지 않아요'), findsNothing);
-  });
-
-  testWidgets('CallSheet uses onSwitchCall callback when provided', (tester) async {
-    String? switchedTarget;
-    final (_, family, _) = await pumpCallWidget(
+  testWidgets('live captions show only the other party sentences from call_caption events', (tester) async {
+    final (repo, family, _) = await pumpCallWidget(
       tester,
       CallSheet(
         localParticipantId: 'senior',
@@ -560,28 +490,25 @@ void main() {
         peerPhone: '02-0000-1332',
         rtcSession: NoopRtcPeerSession(),
         chunkRecorder: NoopChunkRecorder(),
-        onSwitchCall: ({required callerId, required calleeId, peerName, peerPhone}) async {
-          switchedTarget = '$callerId->$calleeId';
-        },
       ),
     );
     await settle(tester);
-
     final callId = family.state.data.activeCall!.id;
     await family.answerCall(callId);
     await settle(tester);
+    expect(find.text('실시간 자막'), findsOneWidget);
 
-    await family.sendCallTranscript(callId, text: '금융감독원 적금 해지');
-    await settle(tester);
-
-    await tester.ensureVisible(find.byKey(const ValueKey('fraud-help-button')));
-    await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('fraud-help-button')));
-    await settle(tester);
-    await tester.tap(find.textContaining('보호자에게 전화'));
+    repo.emitEvent(FamilyEvent(type: 'call_caption', message: '내 목소리', callId: callId, fromThisDevice: true));
+    repo.emitEvent(FamilyEvent(type: 'call_caption', message: '계좌가 범죄에 연루되어 있습니다.', callId: callId));
+    repo.emitEvent(FamilyEvent(type: 'call_caption', message: '다른 통화 문장', callId: 'other-call'));
     await settle(tester);
 
-    expect(switchedTarget, 'senior->guardian');
+    expect(find.text('내 목소리'), findsNothing);
+    expect(find.text('다른 통화 문장'), findsNothing);
+    expect(find.text('계좌가 범죄에 연루되어 있습니다.'), findsOneWidget);
+    expect(find.textContaining('상대방 · '), findsOneWidget);
+    // 시안에 없는 안내 문구는 띄우지 않습니다.
+    expect(find.textContaining('시연용'), findsNothing);
   });
 
   testWidgets('CallSheet shows 통화 종료 briefly and pops back when call ends', (tester) async {
@@ -631,7 +558,7 @@ void main() {
     await settle(tester);
     expect(find.byType(CallSheet), findsOneWidget);
 
-    await tester.tap(find.text('통화 종료'));
+    await tester.tap(find.text('종료'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('통화 종료'), findsOneWidget);
     expect(find.byType(CallSheet), findsOneWidget);
@@ -674,5 +601,109 @@ void main() {
     await settle(tester);
     expect(find.text('걸려 온 전화 대기 중'), findsOneWidget);
     expect(find.text('전화 받기'), findsNothing);
+  });
+
+  test('RecordChunkRecorder streams fixed PCM16LE frames in real time and respects mute', () async {
+    final ctrl = StreamController<Uint8List>();
+    final fakeRecorder = _FakeAudioRecorder()..streamCtrl = ctrl;
+    final recorder = RecordChunkRecorder(
+      pcmFrameBytes: 640,
+      createRecorder: () => fakeRecorder,
+    );
+    final frames = <Uint8List>[];
+    addTearDown(() async {
+      await recorder.stop();
+      if (!ctrl.isClosed) await ctrl.close();
+    });
+
+    await recorder.start(
+      onChunk: (_, _) async => fail('WAV chunk fallback should not run when PCM stream succeeds'),
+      onFailure: (_) => fail('recorder should not fail'),
+      onPcmFrame: frames.add,
+    );
+
+    ctrl.add(Uint8List(400));
+    ctrl.add(Uint8List(400)); // total 800 -> 1 frame (640), 160 buffered
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(frames, hasLength(1));
+    expect(frames.first.length, 640);
+
+    recorder.setMuted(true);
+    ctrl.add(Uint8List(1280));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(frames, hasLength(1));
+
+    recorder.setMuted(false);
+    ctrl.add(Uint8List(640));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(frames, hasLength(2));
+
+    await recorder.stop();
+    expect(fakeRecorder.disposed, isTrue);
+  });
+
+  testWidgets('live partial captions update in place by utteranceId and finalize cleanly', (tester) async {
+    final (repo, family, _) = await pumpCallWidget(
+      tester,
+      CallSheet(
+        localParticipantId: 'senior',
+        callerId: 'senior',
+        calleeId: 'counterpart',
+        peerPhone: '02-0000-1332',
+        rtcSession: NoopRtcPeerSession(),
+        chunkRecorder: NoopChunkRecorder(),
+      ),
+    );
+    await settle(tester);
+    final callId = family.state.data.activeCall!.id;
+    await family.answerCall(callId);
+    await settle(tester);
+
+    repo.emitEvent(
+      FamilyEvent(
+        type: 'call_caption',
+        message: '여기는 금융감독원',
+        callId: callId,
+        utteranceId: 'utt-1',
+        isPartial: true,
+      ),
+    );
+    await settle(tester);
+    expect(find.text('여기는 금융감독원'), findsOneWidget);
+    expect(find.textContaining('실시간'), findsWidgets);
+
+    repo.emitEvent(
+      FamilyEvent(
+        type: 'call_caption',
+        message: '여기는 금융감독원 민원실입니다.',
+        callId: callId,
+        utteranceId: 'utt-1',
+        isPartial: false,
+      ),
+    );
+    await settle(tester);
+    expect(find.text('여기는 금융감독원'), findsNothing);
+    expect(find.text('여기는 금융감독원 민원실입니다.'), findsOneWidget);
+  });
+
+  testWidgets('CounterpartSheet starts real-time recorder when outgoing call to senior is answered', (tester) async {
+    final recorder = NoopChunkRecorder();
+    final (_, family, _) = await pumpCallWidget(
+      tester,
+      CounterpartSheet(
+        rtcSessionFactory: NoopRtcPeerSession.new,
+        chunkRecorder: recorder,
+      ),
+    );
+    await settle(tester);
+
+    await tester.tap(find.text('어르신에게 전화 걸기'));
+    await settle(tester);
+    expect(recorder.started, isFalse);
+
+    final callId = family.state.data.activeCall!.id;
+    await family.answerCall(callId);
+    await settle(tester);
+    expect(recorder.started, isTrue);
   });
 }

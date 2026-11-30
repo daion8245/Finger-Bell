@@ -13,7 +13,7 @@ from pathlib import Path
 DEFAULT_DATABASE_URL = f"sqlite:///{(Path(__file__).resolve().parents[1] / 'fingerbell.db').as_posix()}"
 DEFAULT_RAG_INDEX_PATH = (Path(__file__).resolve().parents[1] / "data" / "index" / "phishing_rag_index.joblib").as_posix()
 DEFAULT_LLM_MODEL = "google/gemini-3.8-flash"
-DEFAULT_STT_MODEL = "microsoft/mai-transcribe-2"
+DEFAULT_STT_MODEL = "openai/whisper-large-v3-turbo"
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
@@ -44,6 +44,16 @@ def _bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} 값은 실수여야 합니다: {raw!r}") from exc
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str = DEFAULT_DATABASE_URL
@@ -67,6 +77,13 @@ class Settings:
     llm_timeout_seconds: float = 5.0
     stt_model: str = DEFAULT_STT_MODEL
     stt_timeout_seconds: float = 5.0
+    # 실시간 음성 스트리밍 분석(WebSocket PCM16 + VAD) 파라미터
+    stt_stream_sample_rate: int = 16000
+    stt_stream_partial_interval_ms: int = 1000
+    stt_stream_min_speech_ms: int = 450
+    stt_stream_silence_ms: int = 550
+    stt_stream_max_utterance_ms: int = 5500
+    stt_stream_vad_rms_threshold: float = 0.012
     # 보이스피싱·스미싱 LLM RAG 지식베이스 설정
     rag_enabled: bool = True
     rag_index_path: str = DEFAULT_RAG_INDEX_PATH
@@ -96,6 +113,19 @@ class Settings:
             openrouter_api_key=(os.getenv("OPENROUTER_API_KEY") or "").strip(),
             llm_model=model,
             stt_model=stt_model,
+            stt_timeout_seconds=_float("FINGERBELL_STT_TIMEOUT_SECONDS", cls.stt_timeout_seconds),
+            stt_stream_sample_rate=_int("FINGERBELL_STT_STREAM_SAMPLE_RATE", cls.stt_stream_sample_rate),
+            stt_stream_partial_interval_ms=_int(
+                "FINGERBELL_STT_STREAM_PARTIAL_INTERVAL_MS", cls.stt_stream_partial_interval_ms
+            ),
+            stt_stream_min_speech_ms=_int("FINGERBELL_STT_STREAM_MIN_SPEECH_MS", cls.stt_stream_min_speech_ms),
+            stt_stream_silence_ms=_int("FINGERBELL_STT_STREAM_SILENCE_MS", cls.stt_stream_silence_ms),
+            stt_stream_max_utterance_ms=_int(
+                "FINGERBELL_STT_STREAM_MAX_UTTERANCE_MS", cls.stt_stream_max_utterance_ms
+            ),
+            stt_stream_vad_rms_threshold=_float(
+                "FINGERBELL_STT_STREAM_VAD_RMS_THRESHOLD", cls.stt_stream_vad_rms_threshold
+            ),
             rag_enabled=_bool("FINGERBELL_RAG_ENABLED", cls.rag_enabled),
             rag_index_path=rag_path,
             rag_top_k=_int("FINGERBELL_RAG_TOP_K", cls.rag_top_k),

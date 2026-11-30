@@ -54,6 +54,7 @@ from .schemas import (
     UnfreezeBody,
 )
 from .seed import reset_demo_data, reset_schema, schema_outdated, seed
+from .realtime_audio import run_call_audio_stream
 from .service import DomainError, FamilyService, clear_all_call_buffers
 
 DETECTOR_HTML_PATH = Path(__file__).resolve().parent / "static" / "detector.html"
@@ -523,6 +524,27 @@ def create_app(settings: Settings | None = None, gateways: Gateways | None = Non
             pass
         finally:
             hub.disconnect(ws)
+
+    @api.websocket("/calls/{call_id}/audio/stream")
+    async def realtime_call_audio_stream(
+        ws: WebSocket,
+        call_id: str,
+        client_id: str | None = None,
+        sample_rate: int = 16000,
+        channels: int = 1,
+    ):
+        await run_call_audio_stream(
+            ws,
+            call_id,
+            sessions=sessions,
+            settings=settings,
+            fds=fds,
+            gateways=gateways,
+            hub=hub,
+            client_id=client_id,
+            sample_rate=sample_rate,
+            channels=channels,
+        )
 
     app.include_router(api)
 

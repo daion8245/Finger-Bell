@@ -44,12 +44,14 @@ Future<void> openCounterpartSheet(
   RtcPeerSession? rtcSession,
   RtcPeerSession Function()? rtcSessionFactory,
   CallChunkRecorder? chunkRecorder,
+  CallAudioStreamChannel Function(Uri uri)? audioStreamFactory,
 }) => showFbSheet<void>(
   context,
   builder: (_) => CounterpartSheet(
     rtcSession: rtcSession,
     rtcSessionFactory: rtcSessionFactory,
     chunkRecorder: chunkRecorder,
+    audioStreamFactory: audioStreamFactory,
   ),
 );
 
@@ -57,12 +59,14 @@ class CounterpartSheet extends StatefulWidget {
   final RtcPeerSession? rtcSession;
   final RtcPeerSession Function()? rtcSessionFactory;
   final CallChunkRecorder? chunkRecorder;
+  final CallAudioStreamChannel Function(Uri uri)? audioStreamFactory;
 
   const CounterpartSheet({
     super.key,
     this.rtcSession,
     this.rtcSessionFactory,
     this.chunkRecorder,
+    this.audioStreamFactory,
   });
 
   @override
@@ -73,6 +77,7 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
   RtcPeerSession? _rtc;
   bool _usedInitialRtc = false;
   late final CallChunkRecorder _recorder;
+  CallAudioStreamChannel? _audioStream;
   StreamSubscription<Map<String, dynamic>>? _signalSub;
 
   String? _busyKey;
@@ -80,6 +85,7 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
   String? _rtcStatus;
   String? _recordingError;
   String? _boundCallId;
+  bool _recordingStarted = false;
 
   @override
   void initState() {
@@ -92,10 +98,52 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
   @override
   void dispose() {
     _signalSub?.cancel();
+    _closeAudioStream();
     _recorder.stop();
     _rtc?.close();
     _rtc = null;
     super.dispose();
+  }
+
+  void _closeAudioStream() {
+    final stream = _audioStream;
+    _audioStream = null;
+    if (stream != null) {
+      unawaited(stream.close());
+    }
+  }
+
+  Future<void> _ensureRecordingForCall(CallSession call) async {
+    if (!call.isActive || !call.analyzed || _recordingStarted || _recordingError != null) return;
+    _recordingStarted = true;
+    final family = context.read<FamilyCubit>();
+    final streamUri = family.callAudioStreamUri(call.id);
+    if (streamUri != null) {
+      final stream = (widget.audioStreamFactory ?? CallAudioStreamChannel.new)(streamUri);
+      _audioStream = stream;
+      stream.connect();
+    }
+    await _recorder.start(
+      onPcmFrame: streamUri != null
+          ? (pcm) {
+              if (!mounted) return;
+              _audioStream?.sendPcm(pcm);
+            }
+          : null,
+      onChunk: (b64, fmt) async {
+        if (!mounted) return;
+        try {
+          await family.sendCallAudio(call.id, audioBase64: b64, audioFormat: fmt);
+        } on ApiException {
+          // 조각 업로드 실패 시에도 통화는 유지합니다.
+        }
+      },
+      onFailure: (msg) {
+        _closeAudioStream();
+        if (!mounted) return;
+        setState(() => _recordingError = msg);
+      },
+    );
   }
 
   Future<RtcPeerSession> _newRtcSession() async {
@@ -129,6 +177,9 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
   void _cleanupCallRuntime({String? note}) {
     _boundCallId = null;
     _rtcStatus = null;
+    _recordingStarted = false;
+    _recordingError = null;
+    _closeAudioStream();
     _recorder.stop();
     final prev = _rtc;
     _rtc = null;
@@ -163,6 +214,9 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
     final family = context.read<FamilyCubit>();
     final shell = context.read<ShellCubit>();
     try {
+      _recordingStarted = false;
+      _recordingError = null;
+      _closeAudioStream();
       await _recorder.stop();
       final rtc = await _newRtcSession();
       final call = await family.startCall(
@@ -195,6 +249,9 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
     final family = context.read<FamilyCubit>();
     final shell = context.read<ShellCubit>();
     try {
+      _recordingStarted = false;
+      _recordingError = null;
+      _closeAudioStream();
       await _recorder.stop();
       final rtc = await _newRtcSession();
       // 음성 연결 준비가 늦거나 멈춰도 전화 받기는 막히지 않게 기다리지 않습니다.
@@ -213,22 +270,7 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
         _boundCallId = active.id;
         _statusNote = '전화를 받았어요 · 아래 대본 문장을 눌러 보낼 수 있어요';
       });
-      if (active.analyzed) {
-        await _recorder.start(
-          onChunk: (b64, fmt) async {
-            if (!mounted) return;
-            try {
-              await family.sendCallAudio(active.id, audioBase64: b64, audioFormat: fmt);
-            } on ApiException {
-              // 조각 업로드 실패 시에도 통화는 유지합니다.
-            }
-          },
-          onFailure: (msg) {
-            if (!mounted) return;
-            setState(() => _recordingError = msg);
-          },
-        );
-      }
+      await _ensureRecordingForCall(active);
       shell.say('어르신과의 통화가 연결되었어요');
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -300,6 +342,11 @@ class _CounterpartSheetState extends State<CounterpartSheet> {
         final activeCall = state.snapshot?.activeCall;
         if (boundCall == null || boundCall.isEnded || activeCall == null || activeCall.id != boundId || activeCall.isEnded) {
           _cleanupCallRuntime(note: '상대가 통화를 종료했어요');
+          return;
+        }
+        // 시연 상대가 발신한 통화를 어르신이 받은 순간에도 실시간 음성 분석 스트림을 즉시 시작합니다.
+        if (activeCall.isActive && activeCall.analyzed && !_recordingStarted) {
+          unawaited(_ensureRecordingForCall(activeCall));
         }
       },
       builder: (context, state) {

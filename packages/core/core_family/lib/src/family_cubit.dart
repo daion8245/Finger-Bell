@@ -79,6 +79,10 @@ class FamilyCubit extends Cubit<FamilyState> {
   Stream<Map<String, dynamic>> get rtcSignals => _repo.rtcSignals;
   void sendRtcSignal(Map<String, dynamic> signal) => _repo.sendRtcSignal(signal);
 
+  /// 통화 실시간 PCM16LE 음성 스트리밍 WebSocket 주소(테스트용 모의 저장소에서는 null).
+  Uri? callAudioStreamUri(String callId, {int sampleRate = 16000, int channels = 1}) =>
+      _repo.callAudioStreamUri(callId, sampleRate: sampleRate, channels: channels);
+
   /// 안드로이드 백그라운드 복귀 시 멈춘 WebSocket을 즉시 새 연결로 교체합니다.
   void reconnectRealtime() => _repo.reconnect();
 
@@ -152,6 +156,17 @@ class FamilyCubit extends Cubit<FamilyState> {
   }
 
   Future<void> _onEvent(FamilyEvent event) async {
+    // 실시간 자막은 서버 스냅샷에 저장되지 않으므로 /state 재조회 없이 즉시 화면에 전달합니다.
+    if (event.type == 'call_caption') {
+      if (!_events.isClosed) _events.add(event);
+      return;
+    }
+    // 통화 위험 경고는 0ms 지연으로 즉시 배너·진동·음성 경고를 띄우고, 상태 스냅샷은 뒤에서 동기화합니다.
+    if (event.type == 'call_warning') {
+      if (!_events.isClosed) _events.add(event);
+      unawaited(refresh());
+      return;
+    }
     await refresh();
     if (!_events.isClosed) _events.add(event);
   }
@@ -216,13 +231,17 @@ class FamilyCubit extends Cubit<FamilyState> {
     String callId, {
     required String audioBase64,
     String audioFormat = 'wav',
-  }) => _act(
-    () => _repo.sendCallAudio(
+  }) async {
+    final result = await _repo.sendCallAudio(
       callId,
       audioBase64: audioBase64,
       audioFormat: audioFormat,
-    ),
-  );
+    );
+    if (result.isDanger || result.cautionMode) {
+      await refresh();
+    }
+    return result;
+  }
 
   Future<CallAnalysisResult> sendCallTranscript(String callId, {required String text}) =>
       _act(() => _repo.sendCallTranscript(callId, text: text));

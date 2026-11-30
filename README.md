@@ -145,7 +145,7 @@ flowchart TD
         PUSH["푸시 · SMS (모의)"]
     end
     SMS --> INC
-    CALL -- "4초 음성 조각 / 대본 문장" --> INC
+    CALL -- "실시간 PCM16 음성 스트림 / 대본 문장" --> INC
     INC --> JUDGE
     BANK -- "송금 · 해지 · 대출" --> JUDGE --> HOLD
     BANK -- "결제" --> MODE
@@ -160,8 +160,8 @@ flowchart TD
 | 앱 | Flutter 모노레포(Pub Workspaces + Melos). Android 앱 3개(`핑거벨`·`핑거벨 문자`·`핑거벨 전화`) | 구현됨 |
 | 서버 | FastAPI + SQLite. 위험 판정, 타이머, 실시간 이벤트 | 구현됨 |
 | 실시간 | `GET /api/v1/state` + `WS /api/v1/ws` (WebRTC `ready` → `offer` → `answer` → `ice` 신호 전달 포함) | 구현됨 |
-| 통화 | **핑거벨 전화** 앱의 WebRTC 직접 연결 (`flutter_webrtc`, `iceServers: []`, 음성 전용) + 4초 조각 녹음 (`record`) | 구현됨 (`CallApp` · `feature_call`, 실기기 미확인) |
-| 음성인식(STT) | 1순위 OpenRouter(`POST /api/v1/audio/transcriptions`), 2순위 기기 내 음성인식 | 1순위 OpenRouter 구현됨 (`backend/app/integrations.py`) · 2순위 기기 내 음성인식은 미구현 (1단계 스파이크 필요) |
+| 통화 | **핑거벨 전화** 앱의 WebRTC 직접 연결 (`flutter_webrtc`, `iceServers: []`, 음성 전용) + 실시간 PCM16LE 스트리밍 (`record` → `WS /api/v1/calls/{id}/audio/stream`) | 구현됨 (`CallApp` · `feature_call`, 실기기 미확인) |
+| 음성인식(STT) | 1순위 OpenRouter `openai/whisper-large-v3-turbo` (`POST /api/v1/audio/transcriptions`) + 서버 VAD 실시간 스트림 분할, 2순위 기기 내 음성인식 | 1순위 OpenRouter 실시간 스트리밍 구현됨 (`backend/app/realtime_audio.py`, `backend/app/integrations.py`) · 2순위 기기 내 음성인식은 미구현 |
 | LLM | OpenRouter. 인터넷이나 키가 없으면 규칙·점수 판정만 | 문자·통화·확인 질문·사건 종합 판정 구현됨 (`backend/app/integrations.py`) |
 | 외부 연동 | 오픈뱅킹·푸시·SMS 모의 어댑터 | 구현됨 |
 
@@ -170,7 +170,7 @@ flowchart TD
 실기기가 없어 기획서 10절의 1단계(통화·음성인식 스파이크)를 건너뛰고 아래 가정을 확정해 구현했습니다. 아래 항목들은 **실기기에서 확인하지 못했습니다.**
 
 - **WebRTC 연결 순서**: 받는 쪽이 `[전화 받기]`를 눌러 연결 준비를 마치면 `ready` 신호를 보내고, 발신 쪽은 `ready`를 받은 뒤 `offer`를 만들어 보내며, 이어서 `answer` → `ice` 순서로 교환합니다(받기 → `ready` → `offer` → `answer` → `ice`). 원격 설명(`setRemoteDescription`) 설정 전에 도착한 ICE 후보는 대기열에 모아 두었다가 설정 뒤에 반영하며, 화면에 연결 상태(`"음성 연결 중"` / `"음성 연결됨"` / `"음성을 연결하지 못했어요"`)를 표시합니다.
-- **음성 수집 및 전사 가정**: 말하는 쪽 기기가 자기 마이크 소리를 **4초 조각(WAV)** 으로 녹음해 서버로 올리고(`POST /api/v1/calls/{call_id}/audio`), 서버가 OpenRouter 음성인식 게이트웨이로 글자로 바꿔 분석합니다. 녹음 회전 타이머와 업로드 대기를 분리해 조각 길이가 4초로 유지되게 합니다.
+- **음성 수집 및 실시간 전사**: 말하는 쪽 기기가 마이크 소리를 16kHz 16-bit 모노 **연속 PCM 스트림(`record.startStream`)** 으로 `WS /api/v1/calls/{call_id}/audio/stream`에 전송하고, 서버가 메모리 내 적응형 VAD로 발화를 실시간 분할해 `openai/whisper-large-v3-turbo`로 전사합니다. 말하는 중에도 1초 주기로 부분 자막(`call_caption`)과 규칙+RAG 초고속 위험 경고를 즉시 내보내고, 발화가 끝나면 LLM+RAG 정밀 분석을 비동기로 보강합니다. 스트림이 불가한 환경에서는 짧은 WAV 조각 업로드(`POST /api/v1/calls/{call_id}/audio`)로 자동 대체합니다.
 - **마이크 동시 사용 충돌 대비**: Android 실기기에서 WebRTC 통화(`flutter_webrtc`)와 조각 녹음(`record`)이 마이크를 동시에 쓰지 못할 수 있습니다. 그래서 **녹음이 실패해도 통화는 끊기지 않도록** 녹음 코드를 `packages/features/feature_call/lib/src/chunk_recorder.dart` 한 파일에 모으고, 실패하면 통화 화면에 `"음성 분석을 쓸 수 없어요"`를 글자로 보여 줍니다.
 - **2순위 기기 내 음성인식**: 통화 중 동작 여부를 실기기에서 확인하지 못해 **미구현(1단계 스파이크 필요)** 상태입니다.
 - **OpenRouter 실제 LLM·STT 호출**: 코드와 HTTP 조립·파싱·실패 대체 테스트(`MockTransport`)는 구현했지만, 실제 `OPENROUTER_API_KEY`를 넣은 실서버 호출 품질은 수동 평가(`backend/scripts/eval_llm.py`)로 확인이 필요합니다.
@@ -300,7 +300,7 @@ $env:FINGERBELL_ASTERISK_ARI = 'http://127.0.0.1:8088/ari'; .\run-backend.ps1 -L
 | :--- | :--- |
 | `POST /api/v1/sms/receive` (`GET /api/v1/sms`) | 시연 문자 수신 및 위험 판정(규칙 1차 → LLM 최종). 위험이면 24시간 주의 모드 시작 및 사건 요약 기록 / 발신 번호별 대화·문자 목록 조회 |
 | `POST /api/v1/calls/start` · `/calls/{id}/answer` · `/calls/{id}/end` (`GET /api/v1/calls`, `/calls/scripts`) | 통화 발신·수신·종료 및 시연 대본 조회. 어르신·아이 ↔ 시연 상대 통화만 분석 대상으로 표시하고 보호자 ↔ 가족 통화는 분석하지 않음 |
-| `POST /api/v1/calls/{id}/audio` · `/calls/{id}/transcript` · `/calls/{id}/signal` | 4초 음성 조각 업로드(음성인식 → 통화 분석) / 대본 문장 보내기(음성인식 없이 통화 분석) / WebRTC 연결 신호 전달. 원문은 저장하지 않고 사기 징후 감지 시 실시간 경고 이벤트·보호자 알림·주의 모드 시작·사건 요약 기록 |
+| `WS /api/v1/calls/{id}/audio/stream` · `POST /api/v1/calls/{id}/audio` · `/calls/{id}/transcript` · `/calls/{id}/signal` | 실시간 PCM16LE 음성 스트리밍(VAD → `openai/whisper-large-v3-turbo` → 즉시 자막·규칙/RAG 경고 + 비동기 LLM 정밀 분석) / REST 음성 조각 업로드 / 대본 문장 보내기 / WebRTC 연결 신호 전달. 원문은 저장하지 않고 사기 징후 감지 시 실시간 경고 이벤트·보호자 알림·주의 모드 시작·사건 요약 기록 |
 | `POST /api/v1/security/sos-freeze` (`/api/v1/emergency/freeze`) | SOS 동결. `user_id`, `trigger_type`(SHAKE_MOTION / LONG_PRESS / GUARDIAN_REMOTE), `sensor_intensity` → `status`, `frozen_accounts_count`, `freeze_expires_at`, `guardian_notified` |
 | `POST /api/v1/security/caution-mode/release` | 보호자의 가족 주의 모드(24시간) 해제 |
 | `POST /api/v1/transaction/assess` | 송금 전 AI 안심 점검 (저장하지 않음) |
@@ -324,7 +324,7 @@ $env:FINGERBELL_ASTERISK_ARI = 'http://127.0.0.1:8088/ari'; .\run-backend.ps1 -L
 | :--- | :--- | :--- |
 | `OPENROUTER_API_KEY` | 빈 값 (모의 동작) | OpenRouter API 비밀키. 설정하지 않으면 모의 LLM·음성인식 게이트웨이로 뜨며 규칙 판정만으로 동작합니다. 저장소에 올리지 않는 `backend/.env`에 `OPENROUTER_API_KEY=sk-or-...`로 적어 두면 서버가 켜질 때 읽습니다(환경변수가 우선) |
 | `FINGERBELL_LLM_MODEL` | `google/gemini-3.8-flash` | OpenRouter 채팅 완성 모델 (추론은 `minimal`로 낮춰 5초 제한 안에 답하게 합니다) |
-| `FINGERBELL_STT_MODEL` | `microsoft/mai-transcribe-2` | OpenRouter 음성인식 모델 |
+| `FINGERBELL_STT_MODEL` | `openai/whisper-large-v3-turbo` | OpenRouter 음성인식 모델 |
 | `FINGERBELL_DATABASE_URL` | `sqlite:///backend/fingerbell.db` | PostgreSQL은 `postgresql+psycopg://...` (`psycopg[binary]` 설치) |
 | `FINGERBELL_HOLD_SECONDS` | `1800` | 거래 보류 유지 시간(초, 기본 30분) |
 | `FINGERBELL_RECONFIRM_SECONDS` | `86400` | 보류 후 본인 재확인 대기 만료 시간(초, 기본 24시간) |
